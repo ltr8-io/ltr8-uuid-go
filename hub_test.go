@@ -60,7 +60,8 @@ type result struct {
 	faults                                         []string
 }
 
-// judgeHub asks the library every case of the suite of the hub checked out at hub.
+// judgeHub asks the library every case of the suite of the hub checked out at hub but those of a
+// lone surrogate.
 func judgeHub(hub string) (*result, error) {
 	cases, err := readSuite(hub, formats)
 	res := &result{cases: len(cases), perFamily: map[string]int{}}
