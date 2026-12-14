@@ -33,19 +33,19 @@ var formats = map[string]suiteFormat{
 var wantCases = map[string]int{
 	"beyond-ascii": 141, "choice-rfc-contradictions": 12, "choice-times": 12, "choice-versions": 38,
 	"digit-case": 115, "first-fault": 31, "grammar": 452, "lengths": 47, "module-tables": 24,
-	"octets": 42, "options": 114, "rfc-examples": 16, "sampled": 400, "times": 91, "variants": 75,
+	"octets": 165, "options": 114, "rfc-examples": 16, "sampled": 400, "times": 91, "variants": 75,
 	"versions": 48, "writes": 32,
 }
 
 const (
-	wantCasesTotal = 1690
+	wantCasesTotal = 1813
 	// wantLoneSurrogates is the cases of the one capability this port declares that it lacks: a Go
 	// string is bytes, and a lone surrogate has none. The two cases hold the texts that would be
 	// one, and TestBytesThatLookLikeALoneSurrogate asks for those.
 	wantLoneSurrogates = 2
 	// wantOctets is the cases of the capability this port has: it reads the octets of a text with
 	// the one read that serves a text.
-	wantOctets = 42
+	wantOctets = 165
 )
 
 // The cases whose versions an int of this platform cannot hold: the two of 2^53 - 1 of either sign
@@ -263,17 +263,24 @@ func ask(c suiteCase) (unholdable bool, err error) {
 		asked bool // Whether the read answers a boolean, and not an error.
 	}
 	var reads []read
-	add := func(by string, p uuids.Parser) {
-		id, err := p.Parse(c.text)
-		reads = append(reads, read{by + ".Parse", id, err, false, false},
-			read{by + ".Valid", id, nil, p.Valid(c.text), true})
+	// The text alone, and the same bytes as a slice of a longer text, which is read as if it were
+	// all there is.
+	longer := "0" + c.text + "0"
+	slice := longer[1 : 1+len(c.text)]
+	for _, of := range []struct{ name, text string }{{"", c.text}, {" of a slice", slice}} {
+		add := func(by string, p uuids.Parser) {
+			id, err := p.Parse(of.text)
+			reads = append(reads, read{by + ".Parse" + of.name, id, err, false, false},
+				read{by + ".Valid" + of.name, id, nil, p.Valid(of.text), true})
+		}
+		if len(c.options) == 0 {
+			id, err := uuids.Parse(of.text)
+			reads = append(reads, read{"Parse" + of.name, id, err, false, false},
+				read{"Valid" + of.name, id, nil, uuids.Valid(of.text), true})
+			add("the zero Parser", uuids.Parser{})
+		}
+		add("the Parser", parser)
 	}
-	if len(c.options) == 0 {
-		id, err := uuids.Parse(c.text)
-		reads = append(reads, read{"Parse", id, err, false, false}, read{"Valid", id, nil, uuids.Valid(c.text), true})
-		add("the zero Parser", uuids.Parser{})
-	}
-	add("the Parser", parser)
 
 	for _, r := range reads {
 		if r.asked {
