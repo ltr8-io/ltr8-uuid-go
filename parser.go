@@ -22,7 +22,8 @@ type ParserOptions struct {
 }
 
 // A Parser reads the text of a UUID as [Parse] does, and refuses a UUID that its options do not
-// admit. The zero Parser has no option, and admits every UUID.
+// admit. The zero Parser has no option, and admits every UUID. Two Parsers cannot be compared with
+// ==, which does not compile, since parsers made from different options may admit the same UUIDs.
 type Parser struct {
 	// Parsers made from different options may admit the same UUIDs, and == would tell them apart.
 	_ [0]func()
@@ -36,6 +37,9 @@ type Parser struct {
 // NewParser makes a parser that admits what options lists. It refuses options that admit no UUID,
 // or that name what is no variant or no version, with an error that is neither of the errors of a
 // text. The parser holds none of the caller's slices.
+//
+// The Parser beside an error is the zero one, which admits every UUID. A caller who ignores the
+// error, as in "p, _ := NewParser(...)", has no option at all, so the error is never to be ignored.
 func NewParser(options ParserOptions) (Parser, error) {
 	var p Parser
 	if options.Variants != nil {

@@ -357,16 +357,33 @@ func readText(raw json.RawMessage) ([]rune, error) {
 
 // hubDirectory is the hub's checkout that scripts/fetch-references.sh makes, or the one that an
 // environment variable names, so that a change to a suite can be tried before its commit is pinned.
-func hubDirectory(t *testing.T, name, variable string) string {
+func hubDirectory(t failer, name, variable string) string {
 	t.Helper()
+	dir, err := findHub(name, variable)
+	if err != nil {
+		t.Fatal(err) // Never a skip: a suite that is not fetched is a failure.
+	}
+	return dir
+}
+
+// A failer is what hubDirectory is given: a test, and nothing that can skip. A test of it passes
+// one that records.
+type failer interface {
+	Helper()
+	Fatal(args ...any)
+}
+
+// findHub answers the directory of the hub's checkout, or the error that a suite which is not
+// fetched is.
+func findHub(name, variable string) (string, error) {
 	if dir := os.Getenv(variable); dir != "" {
-		return dir
+		return dir, nil
 	}
 	dir := filepath.Join(".references", "hubs", name)
 	if _, err := os.Stat(dir); err != nil {
-		t.Fatalf("the hub's suite is not here; ./scripts/fetch-references.sh fetches it: %v", err)
+		return "", fmt.Errorf("the hub's suite is not here; ./scripts/fetch-references.sh fetches it: %w", err)
 	}
-	return dir
+	return dir, nil
 }
 
 // A reader that took a breach of the contract for a case would hold the library to nothing there.

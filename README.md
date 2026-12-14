@@ -8,8 +8,8 @@ variants and versions a caller lists. It makes no UUID: it has no clock, no sour
 no hash.
 
 A UUID is the standard library's `uuid.UUID`, which came with Go 1.27. The package defines no type
-for one, and adds what that type lacks as functions over it. The packages are named alike, so the
-import of this one beside the standard library's needs no rename.
+for one, and adds what that type lacks as functions over it. The packages are named apart, `uuid`
+and `uuids`, so one file imports both.
 
 It is the Go port of the ltr8-uuid project, one library in several languages, whose hub is
 [ltr8-io/ltr8-uuid](https://github.com/ltr8-io/ltr8-uuid). The documentation of the ltr8 libraries
@@ -41,8 +41,9 @@ fmt.Println(when.UnixMilli())
 // 1645557742000
 ```
 
-Its text is `id.String()` and its order `id.Compare(other)`, both the standard library's, which
-write lower case and order by the 16 octets as unsigned numbers, as RFC 9562 does. Its octets are
+Its text is `id.String()` and its order `id.Compare(other)`, both the standard library's. The text
+is in lower case, where RFC 9562 section 4 allows either case. The order is by the 16 octets as
+unsigned numbers, the order of section 6.11. Its octets are
 `id[:]`, and `uuids.FromBytes` makes a UUID of them.
 
 ### What it refuses
@@ -60,7 +61,8 @@ bytes from the start of the text given:
 The characters are judged before the length, from the first. So `1-2-3-4-5` is refused for a digit
 at index 1, a text that starts with a brace for a digit at index 0, and every byte before an index
 is ASCII. A text of fewer than 36 characters is refused for its length at its end, and one of more
-at index 36. No byte past the 37th is looked at, so a text of any size costs the same to refuse.
+at index 36. At most 36 bytes are read, and the length, so a text of any size costs the same to
+refuse.
 
 ```go
 _, err := uuids.Parse("urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
@@ -90,8 +92,12 @@ if refusal, ok := errors.AsType[*uuids.ParseError](err); ok {
 ```
 
 `Valid` answers whether a text is a UUID's, and `FromBytes` refuses any number of octets but 16.
-The standard library's conversion of a slice panics for fewer and drops the rest of more, in
+The language's conversion of a slice to an array panics for fewer and drops the rest of more, in
 silence.
+
+A caller who holds the text as bytes writes `uuids.Parse(string(octets))`. The conversion copies,
+and 37 bytes of a long slice are enough to give every answer: `string(octets[:min(len(octets),
+37)])`.
 
 A message is for reading and may change, and the reason and the index are the contract. **Only the
 message of an error is safe to log.** A `*ParseError` holds no text, and a `*ConstraintError` holds
@@ -100,15 +106,22 @@ the UUID that it refused, which a log of the whole value prints.
 ### The standard library's own reads
 
 `uuid.Parse` reads more than the one text of RFC 9562: it takes braces, a `urn:uuid:` prefix and the
-32 digits without hyphens too, and so do `uuid.MustParse` and `UnmarshalText`, which `encoding/json`
-calls. They are lax reads, and none of them is this library's. `uuids.Parse` stands beside
-`uuid.Parse` for a caller who wants one text and no other, with the reason and the index of a
-refusal. A caller who takes a UUID from a document, a header or a database is the one to ask for it.
+32 digits without hyphens too. So do `uuid.MustParse` and `UnmarshalText`, which `encoding/json`
+calls, and `Rows.Scan` of `database/sql`, which reads a `string` into a `*uuid.UUID` with
+`uuid.Parse`. It reads `[]byte` of 16 octets as the raw octets of the UUID, whatever they are, and
+any other length with `UnmarshalText`. They are lax reads, and none of them is this library's.
+
+`uuids.Parse` stands beside `uuid.Parse` for a caller who wants one text and no other, with the
+reason and the index of a refusal. The two have one signature, so a name that lacks its `s` compiles
+and takes the lax read. A caller who takes a UUID from a document, a header or a database is the one
+to ask for it: scan a column into a `string`, and call `uuids.Parse` on it.
 
 ### Some variants and versions
 
 A parser admits the UUIDs of the variants and versions that its options list, and refuses another
-with a `*ConstraintError` that names the option. The zero `Parser` admits every UUID.
+with a `*ConstraintError` that names the option. The zero `Parser` admits every UUID, and so is the
+`Parser` beside an error of `NewParser`: **the error is not to be ignored**, since a `p, _ :=` of
+options that admit nothing gives a parser that admits everything.
 
 ```go
 parser, err := uuids.NewParser(uuids.ParserOptions{
@@ -149,6 +162,8 @@ of a layout that RFC 9562 does not define. A time is answered for versions 1, 6 
 and 6 count intervals of 100 nanoseconds from 1582-10-15T00:00:00Z, and version 7 counts
 milliseconds from 1970-01-01T00:00:00Z, read to the millisecond. `TimeOf(id)` is exact, and its
 `UnixMilli` is the time in whole milliseconds, rounded toward the past, as the library chooses.
+Its `UnixNano` is right from 1678 to 2262 alone and wraps outside them, and the JSON encoding of a
+`time.Time` refuses a year past 9999, which a version 7 reaches: it goes to the year 10889.
 Where RFC 9562 contradicts itself, the library follows its test vectors: for a version 1, the lowest
 32 bits of the timestamp come first, and the first digit of the fourth group `0` to `7` is the
 first variant, the Nil UUID's.

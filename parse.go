@@ -8,8 +8,9 @@ import (
 // textLength is the length of RFC 9562's text, which bounds how much of any text is read.
 const textLength = 36
 
-// scan reads text, and answers the UUID or the reason and the index of the refusal. It looks at no
-// byte past the 37th, which shows that a text is too long, and allocates nothing.
+// scan reads text, and answers the UUID or the reason and the index of the refusal. It reads at
+// most the first 36 bytes and the length of the text, so a long text costs no more than a short
+// one, and it allocates nothing.
 func scan(text string) (id uuid.UUID, reason Reason, index int) {
 	n := min(len(text), textLength)
 	digit := 0 // The digits read, which are two to an octet.
@@ -47,8 +48,8 @@ func scan(text string) (id uuid.UUID, reason Reason, index int) {
 // no braces, no "urn:uuid:" prefix, no form without hyphens, no space before or after, no digit of
 // another script.
 //
-// A text that is refused gives a [*ParseError], and the UUID beside it is the zero value. No byte
-// past the 37th is looked at.
+// A text that is refused gives a [*ParseError], and the UUID beside it is the zero value. At most
+// 36 bytes are read, and the length: a text of any size costs the same to refuse.
 func Parse(text string) (uuid.UUID, error) {
 	id, reason, index := scan(text)
 	if reason != "" {
@@ -64,8 +65,8 @@ func Valid(text string) bool {
 }
 
 // FromBytes makes a UUID of its 16 octets, the first the most significant. It refuses any other
-// number of octets and drops none, where the conversion of a slice to a [uuid.UUID] panics for
-// fewer than 16 and silently drops the 17th and the rest.
+// number of octets and drops none, where the language's conversion of a slice to an array panics
+// for fewer than 16 and silently drops the 17th and the rest.
 func FromBytes(octets []byte) (uuid.UUID, error) {
 	if len(octets) != len(uuid.UUID{}) {
 		return uuid.UUID{}, fmt.Errorf("uuids: %d octets, and a UUID has %d",

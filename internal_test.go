@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-// The scan is given a whole text and looks at its first 37 bytes alone: what follows them changes
-// no answer, whatever it is. No clock is read, since a text cut after the 37th byte answers as the
-// whole does.
-func TestTheScanLooksAtNoMoreThanThe37thByte(t *testing.T) {
+// The scan is given a whole text and reads its first 36 bytes and its length alone: what follows
+// the 36th changes no answer, whatever it is. No clock is read, since a text cut after the 37th
+// byte answers as the whole does.
+func TestTheScanReadsNoMoreThan36Bytes(t *testing.T) {
 	const text = "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
 	for _, head := range []string{
 		text + "0", text + "\xff", text + "-", text[:8] + "x" + text[9:] + "0",

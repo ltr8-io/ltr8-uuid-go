@@ -6,7 +6,7 @@ import (
 )
 
 // A Reason is why a text is refused. The reasons are the same in every port of the library, and
-// their text is the suite's.
+// their text is the suite's. A later version may add one, so a switch over a Reason has a default.
 type Reason string
 
 const (
@@ -48,7 +48,7 @@ func (e *ParseError) Error() string {
 }
 
 // A Constraint is an option that a UUID breaks. Its text is the name of the option's field in
-// [ParserOptions].
+// [ParserOptions]. A later version may add one, so a switch over a Constraint has a default.
 type Constraint string
 
 const (

@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -176,5 +177,79 @@ func TestNoDependency(t *testing.T) {
 	}
 	if _, err := os.Stat("go.sum"); err == nil {
 		t.Error("there is a go.sum")
+	}
+}
+
+// The surface is held by kind as well as by name: a type that is its own and not an alias, an error
+// that is a pointer's, and the fields of each struct, none embedded.
+func TestTheKindOfEachName(t *testing.T) {
+	for _, typ := range []reflect.Type{
+		reflect.TypeFor[uuids.Reason](), reflect.TypeFor[uuids.Variant](), reflect.TypeFor[uuids.Constraint](),
+	} {
+		if typ.Kind() != reflect.String || typ.PkgPath() != "github.com/ltr8-io/ltr8-uuid-go" || typ.Name() == "string" {
+			t.Errorf("%v is %v, named %q of %q", typ, typ.Kind(), typ.Name(), typ.PkgPath())
+		}
+	}
+	names := []string{reflect.TypeFor[uuids.Reason]().Name(), reflect.TypeFor[uuids.Variant]().Name(),
+		reflect.TypeFor[uuids.Constraint]().Name()}
+	if !slices.Equal(names, []string{"Reason", "Variant", "Constraint"}) {
+		t.Errorf("the names are %v", names)
+	}
+	errorType := reflect.TypeFor[error]()
+	for _, value := range []any{uuids.ParseError{}, uuids.ConstraintError{}, uuids.Parser{}, uuids.ParserOptions{}} {
+		if reflect.TypeOf(value).Implements(errorType) {
+			t.Errorf("a %T as a value is an error: only its pointer is", value)
+		}
+	}
+	for _, value := range []any{&uuids.ParseError{}, &uuids.ConstraintError{}} {
+		if !reflect.TypeOf(value).Implements(errorType) {
+			t.Errorf("a %T is no error", value)
+		}
+	}
+	type field struct {
+		name string
+		typ  reflect.Type
+	}
+	for _, tc := range []struct {
+		typ    reflect.Type
+		fields []field
+	}{
+		{reflect.TypeFor[uuids.ParseError](), []field{
+			{"Reason", reflect.TypeFor[uuids.Reason]()}, {"Index", reflect.TypeFor[int]()}}},
+		{reflect.TypeFor[uuids.ConstraintError](), []field{
+			{"Constraint", reflect.TypeFor[uuids.Constraint]()}, {"UUID", reflect.TypeFor[uuid.UUID]()}}},
+		{reflect.TypeFor[uuids.ParserOptions](), []field{
+			{"Variants", reflect.TypeFor[[]uuids.Variant]()}, {"Versions", reflect.TypeFor[[]int]()}}},
+	} {
+		if tc.typ.NumField() != len(tc.fields) {
+			t.Errorf("%v has %d fields, want %d", tc.typ, tc.typ.NumField(), len(tc.fields))
+			continue
+		}
+		for i, want := range tc.fields {
+			got := tc.typ.Field(i)
+			if got.Name != want.name || got.Type != want.typ || got.Anonymous || !got.IsExported() {
+				t.Errorf("%v field %d is %s %v, embedded %v", tc.typ, i, got.Name, got.Type, got.Anonymous)
+			}
+		}
+	}
+	// A Parser shows no field but the guard against ==, and its other fields are unexported.
+	parser := reflect.TypeFor[uuids.Parser]()
+	if guard := parser.Field(0); guard.Name != "_" || guard.Type != reflect.TypeFor[[0]func()]() {
+		t.Errorf("the first field of a Parser is %s %v", guard.Name, guard.Type)
+	}
+	for i := range parser.NumField() {
+		if parser.Field(i).IsExported() || parser.Field(i).Anonymous {
+			t.Errorf("a Parser's field %s is exported or embedded", parser.Field(i).Name)
+		}
+	}
+	// Parse and Valid are methods of a Parser value, and Error of a pointer.
+	if m, ok := reflect.TypeFor[uuids.Parser]().MethodByName("Parse"); !ok || m.Type.NumIn() != 2 {
+		t.Error("Parser has no Parse of a value")
+	}
+	if _, ok := reflect.TypeFor[*uuids.ParseError]().MethodByName("Error"); !ok {
+		t.Error("no Error")
+	}
+	if got := reflect.TypeFor[uuids.ParseError]().NumMethod() + reflect.TypeFor[uuids.ConstraintError]().NumMethod(); got != 0 {
+		t.Errorf("a value of an error type has %d methods", got)
 	}
 }

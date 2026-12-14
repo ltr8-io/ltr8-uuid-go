@@ -113,8 +113,8 @@ Each is easy to break silently; the test that holds it is named.
   none. The three that look like one are no UTF-8, and are refused as any such are
   (`TestBytesThatLookLikeALoneSurrogate`). The counts are asserted, by family and in all, and
   against the hub's README; the suite is at its pin (`TestTheSuiteIsAtItsPin`); a suite that is not
-  there fails (`TestAMissingSuiteFails`). `suite_test.go` reads a hub's suite and knows nothing of
-  UUIDs, so that another port copies it.
+  there fails, and `hubDirectory` never skips (`TestAMissingSuiteFails`). `suite_test.go` reads a
+  hub's suite and knows nothing of UUIDs, so that another port copies it.
 - **The reader fails what is wrong**: a planted wrong answer of each member, reason, index,
   constraint, verdict and written text, and each fault of the suite's shape, fail it
   (`TestAPlantedWrongAnswerFailsTheReader`).
@@ -124,8 +124,10 @@ Each is easy to break silently; the test that holds it is named.
 - **A digit is ASCII** (`TestDigitsAreASCII`).
 - **The characters are judged before the length**, and an index counts bytes, every one before it
   ASCII (`TestCharactersAreJudgedBeforeTheLength`, `TestAnIndexCountsBytes`).
-- **No byte past the 37th is looked at**: what follows it, of any length, changes no answer
-  (`TestTheScanLooksAtNoMoreThanThe37thByte`, `TestNothingPastThe37thByteChangesAnAnswer`).
+- **At most 36 bytes of a text are read, and its length**: what follows the 36th, of any length,
+  changes no answer, and a refusal over a long text costs one allocation
+  (`TestTheScanReadsNoMoreThan36Bytes`, `TestNothingPastThe36thByteChangesAnAnswer`,
+  `TestARefusalOverALongTextAllocatesOnce`).
 - **The read is held to a second reading**, apart from the library: regular expressions of the
   form's prefixes, and the fields read from the digits of the text in `math/big`. Random texts and
   options, the edges of each field, and `FuzzParse` ask both
@@ -148,14 +150,20 @@ Each is easy to break silently; the test that holds it is named.
 - **Octets of any number but 16 are refused**, and none is dropped (`TestOctetsOfAnotherNumber`).
 - **An option that is `nil` is not set, and one that is empty is refused.** A variant that is none
   of the four, a version outside 0 to 15, and versions beside variants without `IETF` are refused
-  (`TestOptions`, `TestAVersionOfAnotherWidth`). A list is a set (`TestAListIsASet`). Each option
-  admits what it lists, alone (`TestEachOptionOnItsOwn`), and the variants are judged first
-  (`TestWhichOptionRefuses`).
-- **A parser keeps none of the caller's slices** (`TestAParserKeepsNoSlice`).
+  (`TestOptions`, which compares each message whole, and `TestAVersionOfAnotherWidth`). The parser
+  beside an error is the zero one, which admits every UUID, so the error is never to be ignored
+  (`TestOptions`). A list is a set (`TestAListIsASet`), of any length with repeats (`TestOptions`).
+  Each option admits what it lists, alone (`TestEachOptionOnItsOwn`), and the variants are judged
+  first (`TestWhichOptionRefuses`).
+- **A parser keeps none of the caller's slices, and changes none** (`TestAParserKeepsNoSlice`).
+- **A UUID and any one byte is refused for its length**
+  (`TestAnyByteAfterAUUIDIsRefusedForTheLength`).
 - **The zero `Parser` admits every UUID, and a `Parser` cannot be compared with `==`**
   (`TestZeroValues`, `TestWhatCannotBeCompared`).
 - **The public surface is what `docs/surface.md` lists, and each name is documented**
-  (`TestThePublicSurface`). **There is no dependency** (`TestNoDependency`).
+  (`TestThePublicSurface`), by kind as well: the types are their own, an error is a pointer's, and
+  the fields are exact, none embedded (`TestTheKindOfEachName`). **There is no dependency**
+  (`TestNoDependency`).
 - **The README's examples are the example tests** (`TestReadmeExamplesAreRun`).
 - **No literal control character, and no prose line past 100 columns**
   (`TestNoLiteralControlCharacters`, `TestLinesAreWithin100Columns`).

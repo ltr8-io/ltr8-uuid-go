@@ -10,7 +10,9 @@
 // some variants and versions alone, and refuses another with a [*ConstraintError]. [VariantOf],
 // [VersionOf], [TimestampField] and [TimeOf] say what the bits of a UUID mean.
 //
-// The package's name differs from the standard library's, so that one file imports both.
+// The package's name, uuids, differs from the standard library's, uuid, so that one file imports
+// both. [uuid.Parse] and [Parse] share a signature, so a name that lacks its "s" compiles and reads
+// more than RFC 9562's text.
 //
 // This is the Go port of ltr8-uuid, a library that answers alike in several languages:
 // https://github.com/ltr8-io/ltr8-uuid.

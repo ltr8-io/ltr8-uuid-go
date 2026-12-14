@@ -129,6 +129,12 @@ func checkText(t *testing.T, text string) {
 		if uuids.Valid(text) {
 			t.Fatalf("%q: Valid", text)
 		}
+		// The zero Parser gives the error itself, and no wrapper that errors.As would see through.
+		var zero uuids.Parser
+		_, zeroErr := zero.Parse(text)
+		if got, ok := zeroErr.(*uuids.ParseError); !ok || *got != *refusal || zero.Valid(text) {
+			t.Fatalf("%q: the Parser gives %v", text, zeroErr)
+		}
 		return
 	}
 	if err != nil || !uuids.Valid(text) {
@@ -300,7 +306,7 @@ func TestRandomOptionsAgainstASecondReading(t *testing.T) {
 			}
 			id, err := parser.Parse(text)
 			got := ""
-			if refusal, ok := err.(*uuids.ConstraintError); ok {
+			if refusal, ok := err.(*uuids.ConstraintError); ok { // The type itself, not a wrapped one.
 				got = string(refusal.Constraint)
 			} else if err != nil {
 				t.Fatal(err)

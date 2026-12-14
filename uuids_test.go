@@ -124,9 +124,22 @@ func TestCharactersAreJudgedBeforeTheLength(t *testing.T) {
 	}
 }
 
-// Parse is a function of the first 37 bytes: the 37th shows that a text is too long, and nothing
-// past it changes any answer. The scan is given no more than those, so no clock is read.
-func TestNothingPastThe37thByteChangesAnAnswer(t *testing.T) {
+// Parse is a function of the first 36 bytes and of the length: a 37th byte of any value shows that
+// a text is too long, and nothing past it changes any answer. No clock is read.
+// A UUID followed by any one byte is refused for its length at index 36, whatever the byte is.
+func TestAnyByteAfterAUUIDIsRefusedForTheLength(t *testing.T) {
+	for b := range 256 {
+		text := sample + string([]byte{byte(b)})
+		if got := refusal(t, text); got.Reason != uuids.ReasonLength || got.Index != 36 {
+			t.Errorf("a UUID and the byte %#02x: %v", b, got)
+		}
+		if uuids.Valid(text) {
+			t.Errorf("a UUID and the byte %#02x is valid", b)
+		}
+	}
+}
+
+func TestNothingPastThe36thByteChangesAnAnswer(t *testing.T) {
 	r := rand.New(rand.NewPCG(4, 9562))
 	tail := strings.Repeat("x", 1<<16)
 	for range 20000 {
@@ -143,6 +156,27 @@ func TestNothingPastThe37thByteChangesAnAnswer(t *testing.T) {
 			if (a == nil) != (b == nil) || a != nil && *(a.(*uuids.ParseError)) != *(b.(*uuids.ParseError)) {
 				t.Fatalf("%q: %v, and with more after it, %v", head, a, b)
 			}
+		}
+	}
+}
+
+// A refusal makes the one allocation of its error over a text of any length: a read that copied or
+// walked the text would make more, or cost more.
+func TestARefusalOverALongTextAllocatesOnce(t *testing.T) {
+	long := strings.Repeat("x", 1<<20)
+	uuidAndLong := sample + long
+	parser, err := uuids.NewParser(uuids.ParserOptions{Variants: []uuids.Variant{uuids.VariantNCSCompatible}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range map[string]func(){
+		"a long text of x":             func() { _, _ = uuids.Parse(long) },
+		"a UUID and a long text":       func() { _, _ = uuids.Parse(uuidAndLong) },
+		"Parser.Parse of a long text":  func() { _, _ = parser.Parse(uuidAndLong) },
+		"Parser.Parse of a constraint": func() { _, _ = parser.Parse(sample) },
+	} {
+		if n := testing.AllocsPerRun(20, f); n != 1 {
+			t.Errorf("%s allocates %v times, want 1", name, n)
 		}
 	}
 }
@@ -172,7 +206,8 @@ func TestNoReadAllocatesWhereItNeedNot(t *testing.T) {
 	}
 }
 
-// An error is safe to log: it holds no text and quotes none.
+// An error holds no text and its message quotes none, so its message is safe to log. The error is
+// not: a ConstraintError holds the UUID that it refused.
 func TestErrorsHoldNoText(t *testing.T) {
 	secret := "secret-1234-" + strings.Repeat("s", 40)
 	for _, text := range []string{secret, "{" + secret + "}", strings.ReplaceAll(sample, "-", "") + secret, secret[:5]} {
@@ -633,40 +668,62 @@ func TestAVersionOfAnotherWidth(t *testing.T) {
 }
 
 func TestOptions(t *testing.T) {
+	const (
+		emptyVariants = "uuids: Variants is empty, and admits nothing"
+		emptyVersions = "uuids: Versions is empty, and admits nothing"
+		noIETF        = "uuids: Versions is set, and Variants lacks IETF, the one variant with a version"
+	)
+	noVariant := func(v string) string {
+		return "uuids: Variants holds " + strconv.Quote(v) + ", which is no variant"
+	}
+	noVersion := func(v int) string {
+		return "uuids: Versions holds " + strconv.Itoa(v) + ", which is no version, 0 to 15"
+	}
 	ietf, ncs := []uuids.Variant{uuids.VariantIETF}, []uuids.Variant{uuids.VariantNCSCompatible}
+	repeated := slices.Repeat([]int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, 3)
 	for _, tc := range []struct {
 		name    string
 		options uuids.ParserOptions
-		ok      bool
+		refused string // The whole message, and "" where the options make a parser.
 	}{
-		{"no option", uuids.ParserOptions{}, true},
-		{"nil lists", uuids.ParserOptions{Variants: nil, Versions: nil}, true},
-		{"an empty list of variants", uuids.ParserOptions{Variants: []uuids.Variant{}}, false},
-		{"an empty list of versions", uuids.ParserOptions{Versions: []int{}}, false},
-		{"an empty list beside a full one", uuids.ParserOptions{Variants: ietf, Versions: []int{}}, false},
-		{"an empty list of variants beside versions", uuids.ParserOptions{Variants: []uuids.Variant{}, Versions: []int{4}}, false},
-		{"a variant named twice", uuids.ParserOptions{Variants: []uuids.Variant{uuids.VariantIETF, uuids.VariantIETF}}, true},
-		{"a version named twice", uuids.ParserOptions{Versions: []int{4, 4, 4}}, true},
-		{"every variant", uuids.ParserOptions{Variants: []uuids.Variant{"NCS_COMPATIBLE", "IETF", "MICROSOFT_COMPATIBLE", "RESERVED_FUTURE"}}, true},
-		{"every version", uuids.ParserOptions{Versions: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}}, true},
-		{"a variant in lower case", uuids.ParserOptions{Variants: []uuids.Variant{"ietf"}}, false},
-		{"a variant of no text", uuids.ParserOptions{Variants: []uuids.Variant{""}}, false},
-		{"a variant with a space", uuids.ParserOptions{Variants: []uuids.Variant{"IETF "}}, false},
-		{"a variant that is no variant among variants", uuids.ParserOptions{Variants: []uuids.Variant{"IETF", "RFC4122"}}, false},
-		{"a version below 0", uuids.ParserOptions{Versions: []int{-1}}, false},
-		{"a version of 16", uuids.ParserOptions{Versions: []int{16}}, false},
-		{"a version of 16 among others", uuids.ParserOptions{Versions: []int{4, 16}}, false},
-		{"the greatest int", uuids.ParserOptions{Versions: []int{math.MaxInt}}, false},
-		{"the least int", uuids.ParserOptions{Versions: []int{math.MinInt}}, false},
-		{"versions beside variants that lack IETF", uuids.ParserOptions{Variants: ncs, Versions: []int{4}}, false},
-		{"version 0 beside variants that lack IETF", uuids.ParserOptions{Variants: []uuids.Variant{"MICROSOFT_COMPATIBLE", "RESERVED_FUTURE"}, Versions: []int{0}}, false},
-		{"a version of 16 beside variants that lack IETF", uuids.ParserOptions{Variants: ncs, Versions: []int{16}}, false},
-		{"versions beside variants that have IETF", uuids.ParserOptions{Variants: []uuids.Variant{"NCS_COMPATIBLE", "IETF"}, Versions: []int{4}}, true},
-		{"variants alone that lack IETF", uuids.ParserOptions{Variants: ncs}, true},
+		{"no option", uuids.ParserOptions{}, ""},
+		{"nil lists", uuids.ParserOptions{Variants: nil, Versions: nil}, ""},
+		{"an empty list of variants", uuids.ParserOptions{Variants: []uuids.Variant{}}, emptyVariants},
+		{"an empty list of versions", uuids.ParserOptions{Versions: []int{}}, emptyVersions},
+		{"an empty list beside a full one", uuids.ParserOptions{Variants: ietf, Versions: []int{}}, emptyVersions},
+		{"an empty list of variants beside versions", uuids.ParserOptions{Variants: []uuids.Variant{}, Versions: []int{4}}, emptyVariants},
+		{"a variant named twice", uuids.ParserOptions{Variants: []uuids.Variant{uuids.VariantIETF, uuids.VariantIETF}}, ""},
+		{"a version named twice", uuids.ParserOptions{Versions: []int{4, 4, 4}}, ""},
+		{"versions named three times, more than 16 of them", uuids.ParserOptions{Versions: repeated}, ""},
+		{"one version named 40 times", uuids.ParserOptions{Versions: slices.Repeat([]int{4}, 40)}, ""},
+		{"every variant", uuids.ParserOptions{Variants: []uuids.Variant{"NCS_COMPATIBLE", "IETF", "MICROSOFT_COMPATIBLE", "RESERVED_FUTURE"}}, ""},
+		{"every version", uuids.ParserOptions{Versions: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}}, ""},
+		{"a variant in lower case", uuids.ParserOptions{Variants: []uuids.Variant{"ietf"}}, noVariant("ietf")},
+		{"a variant of no text", uuids.ParserOptions{Variants: []uuids.Variant{""}}, noVariant("")},
+		{"a variant with a space", uuids.ParserOptions{Variants: []uuids.Variant{"IETF "}}, noVariant("IETF ")},
+		{"a variant that is no variant among variants", uuids.ParserOptions{Variants: []uuids.Variant{"IETF", "RFC4122"}}, noVariant("RFC4122")},
+		{"a version below 0", uuids.ParserOptions{Versions: []int{-1}}, noVersion(-1)},
+		{"a version of 16", uuids.ParserOptions{Versions: []int{16}}, noVersion(16)},
+		{"a version of 16 among others", uuids.ParserOptions{Versions: []int{4, 16}}, noVersion(16)},
+		{"a version of 16 after more than 16", uuids.ParserOptions{Versions: append(slices.Clone(repeated), 16)}, noVersion(16)},
+		{"the greatest int", uuids.ParserOptions{Versions: []int{math.MaxInt}}, noVersion(math.MaxInt)},
+		{"the least int", uuids.ParserOptions{Versions: []int{math.MinInt}}, noVersion(math.MinInt)},
+		{"versions beside variants that lack IETF", uuids.ParserOptions{Variants: ncs, Versions: []int{4}}, noIETF},
+		{"version 0 beside variants that lack IETF", uuids.ParserOptions{Variants: []uuids.Variant{"MICROSOFT_COMPATIBLE", "RESERVED_FUTURE"}, Versions: []int{0}}, noIETF},
+		{"a version of 16 beside variants that lack IETF", uuids.ParserOptions{Variants: ncs, Versions: []int{16}}, noVersion(16)},
+		{"versions beside variants that have IETF", uuids.ParserOptions{Variants: []uuids.Variant{"NCS_COMPATIBLE", "IETF"}, Versions: []int{4}}, ""},
+		{"variants alone that lack IETF", uuids.ParserOptions{Variants: ncs}, ""},
 	} {
-		_, err := uuids.NewParser(tc.options)
-		if (err == nil) != tc.ok {
-			t.Errorf("%s: %v", tc.name, err)
+		parser, err := uuids.NewParser(tc.options)
+		if tc.refused == "" {
+			if err != nil {
+				t.Errorf("%s: %v", tc.name, err)
+			}
+			continue
+		}
+		if err == nil || err.Error() != tc.refused {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.refused)
+			continue
 		}
 		if _, isSyntax := errors.AsType[*uuids.ParseError](err); isSyntax {
 			t.Errorf("%s: options are refused with the error of a text", tc.name)
@@ -674,8 +731,16 @@ func TestOptions(t *testing.T) {
 		if _, isConstraint := errors.AsType[*uuids.ConstraintError](err); isConstraint {
 			t.Errorf("%s: options are refused with the error of a UUID", tc.name)
 		}
-		if err != nil && !strings.HasPrefix(err.Error(), "uuids: ") {
-			t.Errorf("%s: %v", tc.name, err)
+		// The parser beside the error is the zero one, which admits every UUID, and no half-built
+		// one.
+		if !reflect.DeepEqual(parser, uuids.Parser{}) {
+			t.Errorf("%s: the parser beside the error is %+v", tc.name, parser)
+		}
+		for _, text := range []string{sample, "00000000-0000-0000-0000-000000000000",
+			"ffffffff-ffff-ffff-ffff-ffffffffffff", "017f22e2-79b0-7cc3-98c4-dc0c0c07398f"} {
+			if _, err := parser.Parse(text); err != nil || !parser.Valid(text) {
+				t.Errorf("%s: the parser beside the error refuses %s: %v", tc.name, text, err)
+			}
 		}
 	}
 }
@@ -743,17 +808,27 @@ func TestWhichOptionRefuses(t *testing.T) {
 }
 
 // A parser holds none of the caller's slices, so what the caller does to them afterwards changes
-// nothing.
+// nothing, and none of the caller's lists is changed by the making, sorted least of all.
 func TestAParserKeepsNoSlice(t *testing.T) {
-	variants, versions := []uuids.Variant{uuids.VariantIETF}, []int{4}
+	variants := []uuids.Variant{uuids.VariantMicrosoftCompatible, uuids.VariantIETF, uuids.VariantNCSCompatible}
+	versions := []int{7, 4, 7, 1}
+	wantVariants, wantVersions := slices.Clone(variants), slices.Clone(versions)
 	parser, err := uuids.NewParser(uuids.ParserOptions{Variants: variants, Versions: versions})
 	if err != nil {
 		t.Fatal(err)
 	}
-	variants[0], versions[0] = uuids.VariantNCSCompatible, 7
-	if !parser.Valid("919108f7-52d1-4320-9bac-f847db4148a8") || parser.Valid("017f22e2-79b0-7cc3-98c4-dc0c0c07398f") ||
-		parser.Valid("00000000-0000-0000-0000-000000000000") {
-		t.Error("a change of the caller's lists changed the parser")
+	if !slices.Equal(variants, wantVariants) || !slices.Equal(versions, wantVersions) {
+		t.Errorf("the lists are now %v and %v", variants, versions)
+	}
+	variants[1], versions[0], versions[1] = uuids.VariantReservedFuture, 9, 9
+	for text, want := range map[string]bool{
+		"919108f7-52d1-4320-9bac-f847db4148a8": true, "017f22e2-79b0-7cc3-98c4-dc0c0c07398f": true,
+		"c232ab00-9414-11ec-b3c8-9f6bdeced846": true, "00000000-0000-9000-8000-000000000000": false,
+		"00000000-0000-0000-0000-000000000000": false, "ffffffff-ffff-ffff-ffff-ffffffffffff": false,
+	} {
+		if parser.Valid(text) != want {
+			t.Errorf("%s: a change of the caller's lists changed the parser", text)
+		}
 	}
 }
 

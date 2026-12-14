@@ -214,6 +214,22 @@ func TestAMissingSuiteFails(t *testing.T) {
 	if len(res.faults) == 0 || len(countsFault(res)) == 0 {
 		t.Error("a suite of no case passed")
 	}
+	// A directory with no checkout is an error, which hubDirectory fails the test with and never
+	// skips it for.
+	t.Setenv("LTR8_HUB_UUID", "")
+	t.Chdir(t.TempDir())
+	if dir, err := findHub("ltr8-uuid", "LTR8_HUB_UUID"); err == nil || dir != "" ||
+		!strings.Contains(err.Error(), "fetch-references.sh fetches it") {
+		t.Errorf("a suite that is not fetched is %q, %v", dir, err)
+	}
+	var failed []any
+	if got := hubDirectory(recorder{&failed}, "ltr8-uuid", "LTR8_HUB_UUID"); got != "" || len(failed) != 1 {
+		t.Errorf("hubDirectory gives %q and fails %d times, want none and once", got, len(failed))
+	}
+	t.Setenv("LTR8_HUB_UUID", empty)
+	if dir, err := findHub("ltr8-uuid", "LTR8_HUB_UUID"); err != nil || dir != empty {
+		t.Errorf("a named checkout is %q, %v", dir, err)
+	}
 }
 
 // ask asks the library one case through every read it has. It says whether the case lists a
@@ -568,3 +584,9 @@ func TestAPlantedWrongAnswerFailsTheReader(t *testing.T) {
 		}
 	})
 }
+
+// recorder is a failer that keeps what it is told, so that a test can see that hubDirectory fails.
+type recorder struct{ failed *[]any }
+
+func (recorder) Helper()             {}
+func (r recorder) Fatal(args ...any) { *r.failed = append(*r.failed, args...) }

@@ -95,6 +95,10 @@ const gregorianToUnix = 122192928000000000
 //
 // [time.Time.UnixMilli] of the answer is the time in whole milliseconds from 1970, rounded toward
 // the past, and so a time and its milliseconds fall in the same millisecond.
+//
+// The time holds every one that a UUID can carry, from 1582 to the year 10889. [time.Time.UnixNano]
+// does not: it is right from 1678 to 2262 alone, and wraps outside them without an error. A time
+// past the year 9999 is refused by the JSON encoding of a [time.Time].
 func TimeOf(id uuid.UUID) (time.Time, bool) {
 	field, ok := TimestampField(id)
 	if !ok {
