@@ -1,0 +1,75 @@
+package uuids
+
+import (
+	"fmt"
+	"uuid"
+)
+
+// A Reason is why a text is refused. The reasons are the same in every port of the library, and
+// their text is the suite's.
+type Reason string
+
+const (
+	// ReasonLength: every character up to the 36th is as the form requires, and the text has fewer
+	// than 36 or more. The index is the end of a short text, and 36, the 37th character, of a long
+	// one.
+	ReasonLength Reason = "LENGTH"
+	// ReasonSeparator: the character at the index is no hyphen, where the 9th, 14th, 19th or 24th
+	// place requires one.
+	ReasonSeparator Reason = "SEPARATOR"
+	// ReasonDigit: the character at the index is no hexadecimal digit, where a digit belongs. A
+	// hyphen there is refused for it, and so is a digit of another script.
+	ReasonDigit Reason = "DIGIT"
+)
+
+// A ParseError is the refusal of a text that is no UUID's. The characters are judged before the
+// length, from the first, so every byte before Index is ASCII. It holds nothing of the text, and
+// its message quotes none.
+type ParseError struct {
+	// Reason is why the text is refused.
+	Reason Reason
+	// Index counts bytes from the start of the text given.
+	Index int
+}
+
+// Error says what is wrong and where, and quotes none of the text.
+func (e *ParseError) Error() string {
+	switch {
+	case e.Reason == ReasonDigit:
+		return fmt.Sprintf("uuids: no hexadecimal digit at index %d", e.Index)
+	case e.Reason == ReasonSeparator:
+		return fmt.Sprintf("uuids: no hyphen at index %d", e.Index)
+	case e.Reason == ReasonLength && e.Index >= textLength:
+		return fmt.Sprintf("uuids: text continues past its %dth character", textLength)
+	case e.Reason == ReasonLength:
+		return fmt.Sprintf("uuids: text ends at index %d, before its %dth character", e.Index, textLength)
+	}
+	return fmt.Sprintf("uuids: %s at index %d", e.Reason, e.Index)
+}
+
+// A Constraint is an option that a UUID breaks. Its text is the name of the option's field in
+// [ParserOptions].
+type Constraint string
+
+const (
+	// ConstraintVariants: the UUID's variant is not one of the options' Variants.
+	ConstraintVariants Constraint = "Variants"
+	// ConstraintVersions: the UUID has no version, being of another variant than [VariantIETF], or
+	// its version is not one of the options' Versions.
+	ConstraintVersions Constraint = "Versions"
+)
+
+// A ConstraintError is the refusal of a text that is a UUID, for an option that the UUID breaks.
+// It holds the UUID, which is the text read. Only its message is safe to log, and not the error,
+// whose fields a log of the whole value prints.
+type ConstraintError struct {
+	// Constraint is the option that the UUID breaks.
+	Constraint Constraint
+	// UUID is the one that the options refused.
+	UUID uuid.UUID
+}
+
+// Error names the option that refuses the UUID.
+func (e *ConstraintError) Error() string {
+	return fmt.Sprintf("uuids: the UUID is refused by %s", e.Constraint)
+}

@@ -1,0 +1,161 @@
+# ltr8-uuid-go — RFC 9562 UUIDs
+
+A Go package, `uuids`, that reads, writes and inspects a UUID: RFC 9562's one text, its variant, its
+version and its time. It makes no UUID.
+
+`parse.go` holds the read of the text and of octets, `errors.go` the refusals, `inspect.go` the
+variant, the version and the time, and `parser.go` the options and the parser. It has no
+dependency: a UUID is the standard library's `uuid.UUID`, which came with Go 1.27, and the package
+never delegates a read of text to the standard library's `uuid.Parse`, which reads more than RFC
+9562's text.
+
+`README.md` is the account a consumer reads.
+
+This repository is the Go port of the ltr8-uuid project, one library in several languages,
+managed from its hub, `../ltr8-uuid` ([ltr8-io/ltr8-uuid](https://github.com/ltr8-io/ltr8-uuid)).
+The hub holds what every port shares:
+
+- the issues, for every port: this repository takes none and keeps no list of outstanding work;
+- `conformance/` — the suite that says the ports agree;
+- `docs/surface.md` — each question's name in each language;
+- `docs/answers.md` — the answers a port could give differently and still seem right;
+- `docs/differences.md` — the differences that are deliberate;
+- `docs/releasing.md` — the rules every release keeps.
+
+Five rules are the project's:
+
+- **No port is the reference.** Where two ports differ is settled by RFC 9562, and never by what
+  another port answers. What the hub does not answer is asked there.
+- **The value's type is the language's, where it has one**: `uuid.UUID`. The package defines no
+  type for a UUID. It reads the text itself and adds what the type lacks as functions over it.
+- **A read refuses with a typed error** that carries a stable reason and an index, or the option
+  broken. They are the contract between ports; the message is this port's own.
+- **A change starts from an issue at the hub**, which a commit and a pull request name as
+  `Refs ltr8-io/ltr8-uuid#N` and never close: an issue that names ports is closed at the hub, when
+  its fix is released in every port it names. No issue is opened here, and no pull request is
+  taken from outside the project (`CONTRIBUTING.md`): a change is made in every port at once.
+- **The version is the project's**, the same in every port. No file here holds one: a Go module's
+  version is its tag, and the owner agrees one first.
+
+## Build
+
+**This list is the CI job, in order** (`.github/workflows/ci.yml`).
+
+```bash
+./scripts/fetch-references.sh      # the hub's suite, at its pinned commit
+test -z "$(gofmt -l .)"
+go mod tidy -diff
+go vet ./...
+go test ./...
+go test -run '^$' -fuzz FuzzParse -fuzztime 30s -fuzzminimizetime 10x .
+GOARCH=386 go test ./...           # where an int has 32 bits; it runs on x86 alone
+```
+
+CI runs the job on Go 1.27.0, the oldest `go.mod` admits, named `Go 1.27.0`, and on the newest
+1.27, named `Go 1.27`. The standard library's `uuid` came with 1.27, so there is no older release
+to test. `GOTOOLCHAIN=go1.27.0 go test ./...` runs another Go than the one installed.
+
+The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
+any other. **A suite that is not fetched fails the tests**, and is never skipped.
+`LTR8_HUB_UUID` names another checkout of the hub, so that this port is tested on a change to the
+suite before the pin moves. A text that the fuzzing finds at fault is written to `testdata/fuzz/`,
+and is committed with the fix.
+
+## A change
+
+All work goes through a pull request: a branch off `main`, a pull request against `main`, and
+nothing committed to `main` directly. A commit to a branch waits for nothing. A pull request of code
+is assessed by an agent that did not write it. The manager merges it.
+
+Before a pull request, run these and report the results:
+
+1. **The CI job, every step and in its order** (Build), on both versions of Go. Count the cases the
+   suite's reader ran, and those it skipped.
+2. **A rule that an invariant names is broken, and its test is seen to fail.** A fix's test fails
+   without the fix.
+3. **Comments in every edited file say why, never what** (Conventions).
+4. **`README.md`, `CHANGELOG.md` and the invariants below say what the library now does.**
+5. **A change to the surface is a change to the hub's `docs/surface.md` too**, and a difference
+   from the other ports is an entry of its `docs/differences.md`.
+
+A commit ends with `Refs ltr8-io/ltr8-uuid#N`, where the hub has an issue, then the co-author
+line. CI is matched to the head commit: `gh run list --commit "$(git rev-parse HEAD)"`.
+
+## Releasing
+
+A release waits for the owner's word. **A tag `vX.Y.Z` is the release**: there is no registry to
+hold it for a review, and Go's module proxy keeps for good the first copy it is asked for. So no
+tag is made here before that word, and **nothing asks the proxy or pkg.go.dev for this module**: no
+`go get`, `go install`, `go list -m` or `go mod download` of its path, and
+`GOPRIVATE=github.com/ltr8-io/*` is set in every command. A Go port is tagged only when every
+port of the project is ready. The steps are the standards' `docs/port-setup.md`, Go, Release.
+
+## Conventions
+
+- Go 1.27.0 and no dependency, for the tests too. No `unsafe`.
+- **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
+  "no longer". An edit deletes the comments it makes untrue. A doc comment of the public surface is
+  the one place a comment says what.
+- A behaviour is pinned by a test that asserts results exactly, and a message is compared whole.
+- No test reads a clock: a rule that a read looks no further than a place is held by an answer that
+  what follows the place does not change.
+- No literal control, BOM, NEL, LS or PS character in source or tests: an escape.
+- Prose wraps at 100 columns, tables and URLs apart. `gofmt` wraps no line, so the length of a
+  comment is held by `TestLinesAreWithin100Columns`.
+- The least is public (`TestThePublicSurface`): a function can be added after 1.0.0 and not removed.
+
+## Invariants
+
+Each is easy to break silently; the test that holds it is named.
+
+- **Every case of the hub's suite runs and passes**, but the two of a lone surrogate (`TestHub`).
+  The port declares that it lacks `lone_surrogates`: its text is bytes, and a lone surrogate has
+  none. The three that look like one are no UTF-8, and are refused as any such are
+  (`TestBytesThatLookLikeALoneSurrogate`). The counts are asserted, by family and in all, and
+  against the hub's README; the suite is at its pin (`TestTheSuiteIsAtItsPin`); a suite that is not
+  there fails (`TestAMissingSuiteFails`). `suite_test.go` reads a hub's suite and knows nothing of
+  UUIDs, so that another port copies it.
+- **The reader fails what is wrong**: a planted wrong answer of each member, reason, index,
+  constraint, verdict and written text, and each fault of the suite's shape, fail it
+  (`TestAPlantedWrongAnswerFailsTheReader`).
+- **One text is read**, RFC 9562's of 36 characters, and no other: no braces, no `urn:uuid:`, no
+  form without hyphens, no space. The standard library's `uuid.Parse` reads those, so it is never
+  called (`TestOtherFormsAreRefused`, `TestTheHostReadsWhatThisRefuses`).
+- **A digit is ASCII** (`TestDigitsAreASCII`).
+- **The characters are judged before the length**, and an index counts bytes, every one before it
+  ASCII (`TestCharactersAreJudgedBeforeTheLength`, `TestAnIndexCountsBytes`).
+- **No byte past the 37th is looked at**: what follows it, of any length, changes no answer
+  (`TestTheScanLooksAtNoMoreThanThe37thByte`, `TestNothingPastThe37thByteChangesAnAnswer`).
+- **The read is held to a second reading**, apart from the library: regular expressions of the
+  form's prefixes, and the fields read from the digits of the text in `math/big`. Random texts and
+  options, the edges of each field, and `FuzzParse` ask both
+  (`TestRandomTextsAgainstASecondReading`, `TestFieldsAtTheEdgesAgainstASecondReading`,
+  `TestRandomOptionsAgainstASecondReading`).
+- **A message is compared whole**, and quotes none of the text (`TestMessages`). **No error holds
+  the text**, and only a message is safe to log, since a `*ConstraintError` holds the UUID
+  (`TestErrorsHoldNoText`).
+- **No read of a text allocates but the error of a refusal** (`TestNoReadAllocatesWhereItNeedNot`).
+- **The variant is the leading bits of the ninth octet**, the Nil UUID's first (`TestVariants`).
+- **The version is answered in the IETF variant alone**, as the field holds it, 0 and 9 to 15
+  among them (`TestTheVersionIsOfTheIETFVariantAlone`).
+- **The time is answered for versions 1, 6 and 7 of that variant alone**
+  (`TestTheTimeIsOfThreeVersionsAlone`), in UTC. A version 1 follows the vector of RFC 9562
+  Appendix A.1 (`TestVersion1FollowsTheVector`). A version 7 is read to the millisecond
+  (`TestVersion7IsReadToTheMillisecond`). A time's milliseconds round toward the past
+  (`TestMillisecondsRoundTowardThePast`).
+- **The text and the order are the host's**, and a test names them so that a host that changes
+  either is found: lower case, and the octets as unsigned numbers (`TestTheHostsOwnAnswers`).
+- **Octets of any number but 16 are refused**, and none is dropped (`TestOctetsOfAnotherNumber`).
+- **An option that is `nil` is not set, and one that is empty is refused.** A variant that is none
+  of the four, a version outside 0 to 15, and versions beside variants without `IETF` are refused
+  (`TestOptions`, `TestAVersionOfAnotherWidth`). A list is a set (`TestAListIsASet`). Each option
+  admits what it lists, alone (`TestEachOptionOnItsOwn`), and the variants are judged first
+  (`TestWhichOptionRefuses`).
+- **A parser keeps none of the caller's slices** (`TestAParserKeepsNoSlice`).
+- **The zero `Parser` admits every UUID, and a `Parser` cannot be compared with `==`**
+  (`TestZeroValues`, `TestWhatCannotBeCompared`).
+- **The public surface is what `docs/surface.md` lists, and each name is documented**
+  (`TestThePublicSurface`). **There is no dependency** (`TestNoDependency`).
+- **The README's examples are the example tests** (`TestReadmeExamplesAreRun`).
+- **No literal control character, and no prose line past 100 columns**
+  (`TestNoLiteralControlCharacters`, `TestLinesAreWithin100Columns`).

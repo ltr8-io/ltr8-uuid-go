@@ -1,0 +1,75 @@
+package uuids
+
+import (
+	"fmt"
+	"uuid"
+)
+
+// textLength is the length of RFC 9562's text, which bounds how much of any text is read.
+const textLength = 36
+
+// scan reads text, and answers the UUID or the reason and the index of the refusal. It looks at no
+// byte past the 37th, which shows that a text is too long, and allocates nothing.
+func scan(text string) (id uuid.UUID, reason Reason, index int) {
+	n := min(len(text), textLength)
+	digit := 0 // The digits read, which are two to an octet.
+	for i := range n {
+		c := text[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return uuid.UUID{}, ReasonSeparator, i
+			}
+			continue
+		}
+		var v byte
+		switch {
+		case '0' <= c && c <= '9':
+			v = c - '0'
+		case 'a' <= c && c <= 'f':
+			v = c - 'a' + 10
+		case 'A' <= c && c <= 'F':
+			v = c - 'A' + 10
+		default:
+			return uuid.UUID{}, ReasonDigit, i
+		}
+		id[digit/2] |= v << (4 * uint(1-digit%2))
+		digit++
+	}
+	if len(text) != textLength {
+		return uuid.UUID{}, ReasonLength, n
+	}
+	return id, "", 0
+}
+
+// Parse reads text as RFC 9562's form of a UUID: 36 characters, the groups of 8, 4, 4, 4 and 12
+// hexadecimal digits parted by single hyphens, the digits in either case. It reads nothing else:
+// no braces, no "urn:uuid:" prefix, no form without hyphens, no space before or after, no digit of
+// another script.
+//
+// A text that is refused gives a [*ParseError], and the UUID beside it is the zero value. No byte
+// past the 37th is looked at.
+func Parse(text string) (uuid.UUID, error) {
+	id, reason, index := scan(text)
+	if reason != "" {
+		return uuid.UUID{}, &ParseError{reason, index}
+	}
+	return id, nil
+}
+
+// Valid reports whether text is a UUID's, as [Parse] reads it.
+func Valid(text string) bool {
+	_, reason, _ := scan(text)
+	return reason == ""
+}
+
+// FromBytes makes a UUID of its 16 octets, the first the most significant. It refuses any other
+// number of octets and drops none, where the conversion of a slice to a [uuid.UUID] panics for
+// fewer than 16 and silently drops the 17th and the rest.
+func FromBytes(octets []byte) (uuid.UUID, error) {
+	if len(octets) != len(uuid.UUID{}) {
+		return uuid.UUID{}, fmt.Errorf("uuids: %d octets, and a UUID has %d",
+			len(octets), len(uuid.UUID{}))
+	}
+	return uuid.UUID(octets), nil
+}
