@@ -302,6 +302,7 @@ func TestMessages(t *testing.T) {
 		want string
 	}{
 		{&uuids.ParseError{Reason: uuids.ReasonLength, Index: 36}, long(0)},
+		{&uuids.ParseError{Reason: uuids.ReasonLength, Index: 13}, short(13)},
 		{&uuids.ParseError{}, "uuids:  at index 0"},
 		{&uuids.ConstraintError{Constraint: uuids.ConstraintVariants},
 			"uuids: the UUID is refused by Variants"},

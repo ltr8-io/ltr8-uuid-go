@@ -47,8 +47,9 @@ func (e *ParseError) Error() string {
 		return fmt.Sprintf("uuids: text of %d code points continues past its %dth character, at index %d",
 			e.length, textLength, e.Index)
 	case e.Reason == ReasonLength:
+		// Every byte before a short text's end is ASCII, so its length is its index.
 		return fmt.Sprintf("uuids: text of %d code points ends at index %d, before its %dth character",
-			e.length, e.Index, textLength)
+			e.Index, e.Index, textLength)
 	}
 	return fmt.Sprintf("uuids: %s at index %d", e.Reason, e.Index)
 }
