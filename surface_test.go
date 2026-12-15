@@ -14,7 +14,7 @@ import (
 	"time"
 	"uuid"
 
-	uuids "github.com/ltr8-io/ltr8-uuid-go"
+	uuids "ltr8.io/uuid"
 )
 
 // The surface is what the standard library's UUID lacks and nothing more: what is public after
@@ -160,7 +160,7 @@ func TestNoDependency(t *testing.T) {
 		for _, spec := range file.Imports {
 			path, _ := strconv.Unquote(spec.Path.Value)
 			first, _, _ := strings.Cut(path, "/")
-			if strings.Contains(first, ".") && path != "github.com/ltr8-io/ltr8-uuid-go" {
+			if strings.Contains(first, ".") && path != "ltr8.io/uuid" {
 				t.Errorf("%s imports %s", name, path)
 			}
 			if path == "unsafe" || path == "reflect" && !strings.HasSuffix(name, "_test.go") {
@@ -186,7 +186,7 @@ func TestTheKindOfEachName(t *testing.T) {
 	for _, typ := range []reflect.Type{
 		reflect.TypeFor[uuids.Reason](), reflect.TypeFor[uuids.Variant](), reflect.TypeFor[uuids.Constraint](),
 	} {
-		if typ.Kind() != reflect.String || typ.PkgPath() != "github.com/ltr8-io/ltr8-uuid-go" || typ.Name() == "string" {
+		if typ.Kind() != reflect.String || typ.PkgPath() != "ltr8.io/uuid" || typ.Name() == "string" {
 			t.Errorf("%v is %v, named %q of %q", typ, typ.Kind(), typ.Name(), typ.PkgPath())
 		}
 	}

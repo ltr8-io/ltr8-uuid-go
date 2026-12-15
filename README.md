@@ -22,7 +22,7 @@ Nothing is released yet.
 The package's name is `uuids`, and its import path ends in another, so the import names it:
 
 ```
-import uuids "github.com/ltr8-io/ltr8-uuid-go"
+import uuids "ltr8.io/uuid"
 ```
 
 A read gives the standard library's UUID and an error. Beside an error the UUID is the zero value:

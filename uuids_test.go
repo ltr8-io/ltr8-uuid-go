@@ -13,7 +13,7 @@ import (
 	"time"
 	"uuid"
 
-	uuids "github.com/ltr8-io/ltr8-uuid-go"
+	uuids "ltr8.io/uuid"
 )
 
 const sample = "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
