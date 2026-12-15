@@ -261,6 +261,9 @@ func TestMessages(t *testing.T) {
 	)
 	at := func(format string, i int) string { return strings.Replace(format, "%d", strconv.Itoa(i), 1) }
 	long := func(n int) string {
+		if n == 0 { // An error that a caller builds states no count.
+			return "uuids: text continues past its 36th character, at index 36"
+		}
 		return fmt.Sprintf("uuids: text of %d code points continues past its 36th character, at index 36", n)
 	}
 	short := func(i int) string { return fmt.Sprintf(ends, i, i) }

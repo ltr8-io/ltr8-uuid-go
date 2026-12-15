@@ -40,6 +40,9 @@ func (e *ParseError) Error() string {
 		return fmt.Sprintf("uuids: no hexadecimal digit at index %d", e.Index)
 	case e.Reason == ReasonSeparator:
 		return fmt.Sprintf("uuids: no hyphen at index %d", e.Index)
+	case e.Reason == ReasonLength && e.Index >= textLength && e.length == 0:
+		// An error a caller built has no count, and a long text never has none.
+		return fmt.Sprintf("uuids: text continues past its %dth character, at index %d", textLength, e.Index)
 	case e.Reason == ReasonLength && e.Index >= textLength:
 		return fmt.Sprintf("uuids: text of %d code points continues past its %dth character, at index %d",
 			e.length, textLength, e.Index)
