@@ -228,17 +228,25 @@ func TestErrorsHoldNoText(t *testing.T) {
 			}
 		}
 	}
-	if typ := reflect.TypeFor[uuids.ParseError](); typ.NumField() != 3 {
-		t.Errorf("a ParseError has %d fields", typ.NumField())
+	// The length is stated by the message alone: no exported field holds it.
+	if typ := reflect.TypeFor[uuids.ParseError](); typ.NumField() != 3 || typ.Field(2).Name != "length" ||
+		typ.Field(2).IsExported() {
+		t.Errorf("a ParseError has %d fields, the last %s", typ.NumField(), typ.Field(typ.NumField()-1).Name)
 	}
 	if typ := reflect.TypeFor[uuids.ConstraintError](); typ.NumField() != 1 {
 		t.Errorf("a ConstraintError has %d fields", typ.NumField())
 	}
-	// A refusal for the length counts the text's code points, and a long text of any characters
-	// moves no word of its message but the count.
+	// A refusal for the length states the text's code points, and a refusal for a digit or a hyphen
+	// states none.
 	_, err := uuids.Parse(sample + strings.Repeat("secret", 100))
-	if refusal, ok := errors.AsType[*uuids.ParseError](err); !ok || refusal.Length != 636 {
-		t.Errorf("the count is %v", err)
+	if want := "uuids: text of 636 code points continues past its 36th character, at index 36"; err.Error() != want {
+		t.Errorf("got %q, want %q", err, want)
+	}
+	for _, text := range []string{"{" + sample, sample[:8] + "x" + sample[9:] + strings.Repeat("0", 100)} {
+		_, err := uuids.Parse(text)
+		if strings.Contains(err.Error(), "code points") {
+			t.Errorf("a refusal of a character states a length: %v", err)
+		}
 	}
 }
 
@@ -290,7 +298,7 @@ func TestMessages(t *testing.T) {
 		err  error
 		want string
 	}{
-		{&uuids.ParseError{Reason: uuids.ReasonLength, Index: 36, Length: 40}, long(40)},
+		{&uuids.ParseError{Reason: uuids.ReasonLength, Index: 36}, long(0)},
 		{&uuids.ParseError{}, "uuids:  at index 0"},
 		{&uuids.ConstraintError{Constraint: uuids.ConstraintVariants},
 			"uuids: the UUID is refused by Variants"},

@@ -27,9 +27,10 @@ type ParseError struct {
 	Reason Reason
 	// Index counts bytes from the start of the text given.
 	Index int
-	// Length is the text's length in code points, where Reason is [ReasonLength], and 0 for any
-	// other. Each ill-formed subpart of UTF-8 counts one.
-	Length int
+
+	// length is the text's length in code points where the reason is ReasonLength, which only the
+	// message states. Each ill-formed subpart of UTF-8 counts one.
+	length int
 }
 
 // Error says what is wrong and where, and quotes none of the text.
@@ -41,10 +42,10 @@ func (e *ParseError) Error() string {
 		return fmt.Sprintf("uuids: no hyphen at index %d", e.Index)
 	case e.Reason == ReasonLength && e.Index >= textLength:
 		return fmt.Sprintf("uuids: text of %d code points continues past its %dth character, at index %d",
-			e.Length, textLength, e.Index)
+			e.length, textLength, e.Index)
 	case e.Reason == ReasonLength:
 		return fmt.Sprintf("uuids: text of %d code points ends at index %d, before its %dth character",
-			e.Length, e.Index, textLength)
+			e.length, e.Index, textLength)
 	}
 	return fmt.Sprintf("uuids: %s at index %d", e.Reason, e.Index)
 }

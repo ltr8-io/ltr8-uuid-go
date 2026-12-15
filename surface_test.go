@@ -23,7 +23,7 @@ var wantSurface = []string{
 	"ConstraintError", "ConstraintError.Constraint", "ConstraintError.Error",
 	"Constraint", "ConstraintVariants", "ConstraintVersions",
 	"FromBytes",
-	"ParseError", "ParseError.Error", "ParseError.Index", "ParseError.Length", "ParseError.Reason",
+	"ParseError", "ParseError.Error", "ParseError.Index", "ParseError.Reason",
 	"Parse", "Parser", "Parser.Parse", "Parser.Valid", "ParserOptions", "ParserOptions.Variants",
 	"ParserOptions.Versions", "NewParser",
 	"Reason", "ReasonDigit", "ReasonLength", "ReasonSeparator",
@@ -215,15 +215,22 @@ func TestTheKindOfEachName(t *testing.T) {
 		fields []field
 	}{
 		{reflect.TypeFor[uuids.ParseError](), []field{
-			{"Reason", reflect.TypeFor[uuids.Reason]()}, {"Index", reflect.TypeFor[int]()},
-			{"Length", reflect.TypeFor[int]()}}},
+			{"Reason", reflect.TypeFor[uuids.Reason]()}, {"Index", reflect.TypeFor[int]()}}},
 		{reflect.TypeFor[uuids.ConstraintError](), []field{
 			{"Constraint", reflect.TypeFor[uuids.Constraint]()}}},
 		{reflect.TypeFor[uuids.ParserOptions](), []field{
 			{"Variants", reflect.TypeFor[[]uuids.Variant]()}, {"Versions", reflect.TypeFor[[]int]()}}},
 	} {
-		if tc.typ.NumField() != len(tc.fields) {
-			t.Errorf("%v has %d fields, want %d", tc.typ, tc.typ.NumField(), len(tc.fields))
+		// A ParseError holds one more, unexported: the length its message states, which
+		// TestErrorsHoldNoText holds.
+		exported := 0
+		for i := range tc.typ.NumField() {
+			if tc.typ.Field(i).IsExported() {
+				exported++
+			}
+		}
+		if exported != len(tc.fields) {
+			t.Errorf("%v has %d exported fields, want %d", tc.typ, exported, len(tc.fields))
 			continue
 		}
 		for i, want := range tc.fields {

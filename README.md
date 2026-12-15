@@ -104,9 +104,9 @@ states: `string(octets[:min(len(octets), 37)])`.
 
 A message is for reading and may change, and the reason and the index are the contract. **A
 refusal holds nothing of the input**, so an error and its message are safe to log. A `*ParseError`
-holds a reason, an index and, for `ReasonLength`, the text's length in code points, and a
-`*ConstraintError` holds the option. A caller who shows its text quotes it itself, and one who
-wants the UUID that a parser refused reads the text with `Parse`.
+holds a reason and an index, its message states the text's length in code points for
+`ReasonLength`, and a `*ConstraintError` holds the option. A caller who shows its text quotes it
+itself, and one who wants the UUID that a parser refused reads the text with `Parse`.
 
 ### The standard library's own reads
 
@@ -175,12 +175,16 @@ first variant, the Nil UUID's.
 
 ## Requirements
 
-Go 1.27 or later, which is the first with the standard library's `uuid`, and nothing else: the
-package uses the standard library alone.
+Go 1.27 or later, which is the first with the standard library's `uuid`, and one module besides:
+[`ltr8.io/unicode-units`](https://github.com/ltr8-io/ltr8-unicode-units-go) 1.0, which counts the
+code points a refusal states. Go reads it from its go-import tag, so a program or a build sets
+`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` to keep Go from asking a proxy or the checksum database
+for any ltr8 module.
 
 ## Building
 
 ```sh
+export GOPRIVATE='github.com/ltr8-io/*,ltr8.io/*'    # for every go command below
 ./scripts/fetch-references.sh    # the conformance suite the tests read, from the hub
 test -z "$(gofmt -l .)"
 go mod tidy -diff

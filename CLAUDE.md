@@ -42,6 +42,7 @@ Five rules are the project's:
 **This list is the CI job, in order** (`.github/workflows/ci.yml`).
 
 ```bash
+export GOPRIVATE='github.com/ltr8-io/*,ltr8.io/*'
 ./scripts/fetch-references.sh      # the hub's suite, at its pinned commit
 test -z "$(gofmt -l .)"
 go mod tidy -diff

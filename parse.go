@@ -62,7 +62,7 @@ func Parse(text string) (uuid.UUID, error) {
 			// one is counted by ltr8-unicode-units, one for each ill-formed subpart.
 			length = units.CodePointsInString(text)
 		}
-		return uuid.UUID{}, &ParseError{Reason: reason, Index: index, Length: length}
+		return uuid.UUID{}, &ParseError{Reason: reason, Index: index, length: length}
 	}
 	return id, nil
 }
