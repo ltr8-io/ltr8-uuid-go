@@ -17,7 +17,7 @@ import (
 	"testing"
 	"uuid"
 
-	uuids "github.com/ltr8-io/ltr8-uuid-go"
+	uuids "ltr8.io/uuid"
 )
 
 var formats = map[string]suiteFormat{

@@ -13,7 +13,7 @@ import (
 	"time"
 	"uuid"
 
-	uuids "github.com/ltr8-io/ltr8-uuid-go"
+	uuids "ltr8.io/uuid"
 )
 
 // This file reads RFC 9562 a second way, apart from the library: the text by regular expressions

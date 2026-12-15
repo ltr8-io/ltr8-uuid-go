@@ -1,6 +1,6 @@
 # Changelog
 
-What each version of `github.com/ltr8-io/ltr8-uuid-go` changed. The versions are the project's, the
+What each version of `ltr8.io/uuid` changed. The versions are the project's, the
 same in every port.
 
 ## Unreleased

@@ -1,3 +1,3 @@
-module github.com/ltr8-io/ltr8-uuid-go
+module ltr8.io/uuid
 
 go 1.27.0

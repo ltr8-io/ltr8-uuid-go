@@ -5,7 +5,7 @@ import (
 	"testing"
 	"uuid"
 
-	uuids "github.com/ltr8-io/ltr8-uuid-go"
+	uuids "ltr8.io/uuid"
 )
 
 // optionsOfBits makes options of 22 bits: four for the variants, sixteen for the versions, and one
