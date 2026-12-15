@@ -3,6 +3,7 @@ package uuids_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"reflect"
@@ -139,6 +140,8 @@ func TestAnyByteAfterAUUIDIsRefusedForTheLength(t *testing.T) {
 	}
 }
 
+func sameAnswer(a, b *uuids.ParseError) bool { return a.Reason == b.Reason && a.Index == b.Index }
+
 func TestNothingPastThe36thByteChangesAnAnswer(t *testing.T) {
 	r := rand.New(rand.NewPCG(4, 9562))
 	tail := strings.Repeat("x", 1<<16)
@@ -153,7 +156,9 @@ func TestNothingPastThe36thByteChangesAnAnswer(t *testing.T) {
 			}
 			_, a := uuids.Parse(head)
 			_, b := uuids.Parse(text)
-			if (a == nil) != (b == nil) || a != nil && *(a.(*uuids.ParseError)) != *(b.(*uuids.ParseError)) {
+			// The reason and the index are the answer; a long text's count is of the whole of it.
+			if (a == nil) != (b == nil) ||
+				a != nil && !sameAnswer(a.(*uuids.ParseError), b.(*uuids.ParseError)) {
 				t.Fatalf("%q: %v, and with more after it, %v", head, a, b)
 			}
 		}
@@ -206,8 +211,8 @@ func TestNoReadAllocatesWhereItNeedNot(t *testing.T) {
 	}
 }
 
-// An error holds no text and its message quotes none, so its message is safe to log. The error is
-// not: a ConstraintError holds the UUID that it refused.
+// An error holds nothing of the text or of the UUID read from it, and its message quotes none, so
+// both are safe to log: each field is an enumeration, an index or a count, and nothing else.
 func TestErrorsHoldNoText(t *testing.T) {
 	secret := "secret-1234-" + strings.Repeat("s", 40)
 	for _, text := range []string{secret, "{" + secret + "}", strings.ReplaceAll(sample, "-", "") + secret, secret[:5]} {
@@ -216,11 +221,24 @@ func TestErrorsHoldNoText(t *testing.T) {
 			t.Errorf("%q: %v", text, err)
 		}
 	}
-	if typ := reflect.TypeFor[uuids.ParseError](); typ.NumField() != 2 {
-		t.Errorf("a ParseError has %d fields: a field may hold the text", typ.NumField())
+	for _, typ := range []reflect.Type{reflect.TypeFor[uuids.ParseError](), reflect.TypeFor[uuids.ConstraintError]()} {
+		for i := range typ.NumField() {
+			if kind := typ.Field(i).Type.Kind(); kind != reflect.String && kind != reflect.Int {
+				t.Errorf("%v.%s is a %v: it may hold the text", typ, typ.Field(i).Name, kind)
+			}
+		}
 	}
-	if typ := reflect.TypeFor[uuids.ConstraintError](); typ.NumField() != 2 {
+	if typ := reflect.TypeFor[uuids.ParseError](); typ.NumField() != 3 {
+		t.Errorf("a ParseError has %d fields", typ.NumField())
+	}
+	if typ := reflect.TypeFor[uuids.ConstraintError](); typ.NumField() != 1 {
 		t.Errorf("a ConstraintError has %d fields", typ.NumField())
+	}
+	// A refusal for the length counts the text's code points, and a long text of any characters
+	// moves no word of its message but the count.
+	_, err := uuids.Parse(sample + strings.Repeat("secret", 100))
+	if refusal, ok := errors.AsType[*uuids.ParseError](err); !ok || refusal.Length != 636 {
+		t.Errorf("the count is %v", err)
 	}
 }
 
@@ -231,17 +249,24 @@ func TestMessages(t *testing.T) {
 	const (
 		digit     = "uuids: no hexadecimal digit at index %d"
 		separator = "uuids: no hyphen at index %d"
-		ends      = "uuids: text ends at index %d, before its 36th character"
+		ends      = "uuids: text of %d code points ends at index %d, before its 36th character"
 	)
 	at := func(format string, i int) string { return strings.Replace(format, "%d", strconv.Itoa(i), 1) }
+	long := func(n int) string {
+		return fmt.Sprintf("uuids: text of %d code points continues past its 36th character, at index 36", n)
+	}
+	short := func(i int) string { return fmt.Sprintf(ends, i, i) }
 	for _, tc := range []struct {
 		text, want string
 	}{
-		{"", at(ends, 0)},
-		{sample[:13], at(ends, 13)},
-		{sample[:35], at(ends, 35)},
-		{sample + "0", "uuids: text continues past its 36th character"},
-		{sample + "\u00e9", "uuids: text continues past its 36th character"},
+		{"", short(0)},
+		{sample[:13], short(13)},
+		{sample[:35], short(35)},
+		{sample + "0", long(37)},
+		{sample + "\u00e9", long(37)},
+		{sample + "\u20ac" + "\U0001F600", long(38)},
+		{sample + "\xff\xc3\xe2\x82", long(39)}, // Each ill-formed subpart counts one.
+		{sample + strings.Repeat("\u00e9", 1000), long(1036)},
 		{"\u00e9" + sample[1:], at(digit, 0)},
 		{sample[:3] + "\u00e9" + sample[5:], at(digit, 3)},
 		{sample[:8] + "\u00e9" + sample[9:], at(separator, 8)},
@@ -265,11 +290,11 @@ func TestMessages(t *testing.T) {
 		err  error
 		want string
 	}{
-		{&uuids.ParseError{Reason: uuids.ReasonLength, Index: 36}, "uuids: text continues past its 36th character"},
+		{&uuids.ParseError{Reason: uuids.ReasonLength, Index: 36, Length: 40}, long(40)},
 		{&uuids.ParseError{}, "uuids:  at index 0"},
-		{&uuids.ConstraintError{Constraint: uuids.ConstraintVariants, UUID: uuid.MustParse(sample)},
+		{&uuids.ConstraintError{Constraint: uuids.ConstraintVariants},
 			"uuids: the UUID is refused by Variants"},
-		{&uuids.ConstraintError{Constraint: uuids.ConstraintVersions, UUID: uuid.MustParse(sample)},
+		{&uuids.ConstraintError{Constraint: uuids.ConstraintVersions},
 			"uuids: the UUID is refused by Versions"},
 	} {
 		if got := tc.err.Error(); got != tc.want {
@@ -795,7 +820,7 @@ func TestWhichOptionRefuses(t *testing.T) {
 		switch {
 		case tc.want == "" && err != nil:
 			t.Errorf("%s: %v", tc.text, err)
-		case tc.want != "" && (!isConstraint || constraint.Constraint != tc.want || constraint.UUID != uuid.MustParse(tc.text)):
+		case tc.want != "" && (!isConstraint || constraint.Constraint != tc.want):
 			t.Errorf("%s: %v", tc.text, err)
 		case tc.want != "" && id != (uuid.UUID{}):
 			t.Errorf("%s: a UUID beside a refusal", tc.text)

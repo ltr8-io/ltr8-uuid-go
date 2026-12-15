@@ -5,6 +5,15 @@ same in every port.
 
 ## Unreleased
 
+- Changed: the module depends on `ltr8.io/unicode-units` 1.0.0, the ltr8 library for text's units
+  (`Refs ltr8-io/ltr8-uuid#32`). A `*ParseError` for `ReasonLength` states the text's length in
+  code points, counted by it, each ill-formed subpart of UTF-8 one, and carries it in the new field
+  `Length`. A text of any size now costs a count to refuse for its length, where it cost the same
+  as a short one.
+- Changed: a refusal holds nothing of the input (`Refs ltr8-io/ltr8-uuid#35`). `ConstraintError`
+  has no `UUID`, and its message never had one: a caller who wants the UUID reads the text with
+  `Parse`. A caller who shows its text quotes it itself.
+
 - Added: the first implementation of RFC 9562's UUID for Go (`Refs ltr8-io/ltr8-uuid#25`). A UUID is
   the standard library's `uuid.UUID`. The package `uuids` reads its one text of 36 characters
   strictly, and refuses braces, a `urn:uuid:` prefix and the form without hyphens, with a reason and

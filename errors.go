@@ -1,9 +1,6 @@
 package uuids
 
-import (
-	"fmt"
-	"uuid"
-)
+import "fmt"
 
 // A Reason is why a text is refused. The reasons are the same in every port of the library, and
 // their text is the suite's. A later version may add one, so a switch over a Reason has a default.
@@ -23,13 +20,16 @@ const (
 )
 
 // A ParseError is the refusal of a text that is no UUID's. The characters are judged before the
-// length, from the first, so every byte before Index is ASCII. It holds nothing of the text, and
-// its message quotes none.
+// length, from the first, so every byte before Index is ASCII. It holds nothing of the text: a
+// reason, an index and a count, and its message quotes none and names no character of it.
 type ParseError struct {
 	// Reason is why the text is refused.
 	Reason Reason
 	// Index counts bytes from the start of the text given.
 	Index int
+	// Length is the text's length in code points, where Reason is [ReasonLength], and 0 for any
+	// other. Each ill-formed subpart of UTF-8 counts one.
+	Length int
 }
 
 // Error says what is wrong and where, and quotes none of the text.
@@ -40,9 +40,11 @@ func (e *ParseError) Error() string {
 	case e.Reason == ReasonSeparator:
 		return fmt.Sprintf("uuids: no hyphen at index %d", e.Index)
 	case e.Reason == ReasonLength && e.Index >= textLength:
-		return fmt.Sprintf("uuids: text continues past its %dth character", textLength)
+		return fmt.Sprintf("uuids: text of %d code points continues past its %dth character, at index %d",
+			e.Length, textLength, e.Index)
 	case e.Reason == ReasonLength:
-		return fmt.Sprintf("uuids: text ends at index %d, before its %dth character", e.Index, textLength)
+		return fmt.Sprintf("uuids: text of %d code points ends at index %d, before its %dth character",
+			e.Length, e.Index, textLength)
 	}
 	return fmt.Sprintf("uuids: %s at index %d", e.Reason, e.Index)
 }
@@ -60,13 +62,11 @@ const (
 )
 
 // A ConstraintError is the refusal of a text that is a UUID, for an option that the UUID breaks.
-// It holds the UUID, which is the text read. Only its message is safe to log, and not the error,
-// whose fields a log of the whole value prints.
+// It holds the option and nothing of the text or of the UUID read from it, so it is safe to log. A
+// caller who wants the UUID reads the text with [Parse].
 type ConstraintError struct {
 	// Constraint is the option that the UUID breaks.
 	Constraint Constraint
-	// UUID is the one that the options refused.
-	UUID uuid.UUID
 }
 
 // Error names the option that refuses the UUID.

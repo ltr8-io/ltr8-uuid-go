@@ -347,9 +347,6 @@ func judge(c suiteCase, id uuid.UUID, err error) error {
 		if id != (uuid.UUID{}) {
 			return errors.New("a UUID beside a refusal")
 		}
-		if read, err := uuids.Parse(c.text); err != nil || constraint.UUID != read {
-			return fmt.Errorf("the refusal holds %v, and the text reads to %v, %v", constraint.UUID, read, err)
-		}
 	default:
 		if err != nil {
 			return fmt.Errorf("refused: %w", err)

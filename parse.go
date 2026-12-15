@@ -3,6 +3,8 @@ package uuids
 import (
 	"fmt"
 	"uuid"
+
+	units "ltr8.io/unicode-units"
 )
 
 // textLength is the length of RFC 9562's text, which bounds how much of any text is read.
@@ -49,11 +51,18 @@ func scan(text string) (id uuid.UUID, reason Reason, index int) {
 // another script.
 //
 // A text that is refused gives a [*ParseError], and the UUID beside it is the zero value. At most
-// 36 bytes are read, and the length: a text of any size costs the same to refuse.
+// 36 bytes are read to judge a text, and the length. A text refused for its length is counted in
+// code points, by ltr8-unicode-units, for the error to state.
 func Parse(text string) (uuid.UUID, error) {
 	id, reason, index := scan(text)
 	if reason != "" {
-		return uuid.UUID{}, &ParseError{reason, index}
+		length := 0
+		if reason == ReasonLength {
+			// Every byte before the index is ASCII, so a short text is its own count, and a long
+			// one is counted by ltr8-unicode-units, one for each ill-formed subpart.
+			length = units.CodePointsInString(text)
+		}
+		return uuid.UUID{}, &ParseError{Reason: reason, Index: index, Length: length}
 	}
 	return id, nil
 }
