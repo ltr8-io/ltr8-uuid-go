@@ -58,6 +58,8 @@ bytes from the start of the text given:
 | `ReasonSeparator` | a character that is no hyphen, at the 9th, 14th, 19th or 24th place |
 | `ReasonLength` | every character is as the form requires, and there are fewer than 36, or more |
 
+A minor version may add a reason; a caller that matches every reason keeps a default arm.
+
 The characters are judged before the length, from the first. So `1-2-3-4-5` is refused for a digit
 at index 1, a text that starts with a brace for a digit at index 0, and every byte before an index
 is ASCII. A text of fewer than 36 characters is refused for its length at its end, and one of more
