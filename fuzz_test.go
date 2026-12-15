@@ -72,7 +72,7 @@ func FuzzParse(f *testing.F) {
 			}
 		default:
 			constraint, ok := perr.(*uuids.ConstraintError)
-			if !ok || constraint.UUID != id || pid != (uuid.UUID{}) || parser.Valid(text) {
+			if !ok || constraint.Constraint == "" || pid != (uuid.UUID{}) || parser.Valid(text) {
 				t.Fatalf("%q: %v", text, perr)
 			}
 		}

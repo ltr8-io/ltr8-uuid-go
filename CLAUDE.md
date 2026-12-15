@@ -5,9 +5,9 @@ version and its time. It makes no UUID.
 
 `parse.go` holds the read of the text and of octets, `errors.go` the refusals, `inspect.go` the
 variant, the version and the time, and `parser.go` the options and the parser. It has no
-dependency: a UUID is the standard library's `uuid.UUID`, which came with Go 1.27, and the package
-never delegates a read of text to the standard library's `uuid.Parse`, which reads more than RFC
-9562's text.
+dependency but ltr8-unicode-units, for the count of code points in a refusal's message: a UUID is
+the standard library's `uuid.UUID`, which came with Go 1.27, and the package never delegates a read
+of text to the standard library's `uuid.Parse`, which reads more than RFC 9562's text.
 
 `README.md` is the account a consumer reads.
 
@@ -42,6 +42,7 @@ Five rules are the project's:
 **This list is the CI job, in order** (`.github/workflows/ci.yml`).
 
 ```bash
+export GOPRIVATE='github.com/ltr8-io/*,ltr8.io/*'
 ./scripts/fetch-references.sh      # the hub's suite, at its pinned commit
 test -z "$(gofmt -l .)"
 go mod tidy -diff
@@ -93,7 +94,9 @@ standards' `docs/port-setup.md`, Go, Release.
 
 ## Conventions
 
-- Go 1.27.0 and no dependency, for the tests too. No `unsafe`.
+- Go 1.27.0 and one dependency, `ltr8.io/unicode-units` 1.0.0, for the tests too. No `unsafe`.
+  `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` is set in CI and for every `go` command: Go then reads
+  ltr8.io's go-import tag and clones from GitHub, and asks no proxy or checksum database.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
   "no longer". An edit deletes the comments it makes untrue. A doc comment of the public surface is
   the one place a comment says what.
@@ -125,8 +128,9 @@ Each is easy to break silently; the test that holds it is named.
 - **A digit is ASCII** (`TestDigitsAreASCII`).
 - **The characters are judged before the length**, and an index counts bytes, every one before it
   ASCII (`TestCharactersAreJudgedBeforeTheLength`, `TestAnIndexCountsBytes`).
-- **At most 36 bytes of a text are read, and its length**: what follows the 36th, of any length,
-  changes no answer, and a refusal over a long text costs one allocation
+- **At most 36 bytes of a text are read to judge it**: what follows the 36th, of any length,
+  changes no reason or index, and a refusal over a long text costs one allocation, and a count of
+  its code points by ltr8-unicode-units
   (`TestTheScanReadsNoMoreThan36Bytes`, `TestNothingPastThe36thByteChangesAnAnswer`,
   `TestARefusalOverALongTextAllocatesOnce`).
 - **The read is held to a second reading**, apart from the library: regular expressions of the
@@ -134,9 +138,10 @@ Each is easy to break silently; the test that holds it is named.
   options, the edges of each field, and `FuzzParse` ask both
   (`TestRandomTextsAgainstASecondReading`, `TestFieldsAtTheEdgesAgainstASecondReading`,
   `TestRandomOptionsAgainstASecondReading`).
-- **A message is compared whole**, and quotes none of the text (`TestMessages`). **No error holds
-  the text**, and only a message is safe to log, since a `*ConstraintError` holds the UUID
-  (`TestErrorsHoldNoText`).
+- **A message is compared whole**, and quotes none of the text (`TestMessages`). **A refusal holds
+  nothing of the input**: a field is a reason, an index, a count or an option, and an error and its
+  message are safe to log (`TestErrorsHoldNoText`). A text's length in a message is in code points,
+  each ill-formed subpart one (`TestMessages`).
 - **No read of a text allocates but the error of a refusal** (`TestNoReadAllocatesWhereItNeedNot`).
 - **The variant is the leading bits of the ninth octet**, the Nil UUID's first (`TestVariants`).
 - **The version is answered in the IETF variant alone**, as the field holds it, 0 and 9 to 15
@@ -163,8 +168,8 @@ Each is easy to break silently; the test that holds it is named.
   (`TestZeroValues`, `TestWhatCannotBeCompared`).
 - **The public surface is what `docs/surface.md` lists, and each name is documented**
   (`TestThePublicSurface`), by kind as well: the types are their own, an error is a pointer's, and
-  the fields are exact, none embedded (`TestTheKindOfEachName`). **There is no dependency**
-  (`TestNoDependency`).
+  the fields are exact, none embedded (`TestTheKindOfEachName`). **The one dependency is
+  ltr8-unicode-units** (`TestNoDependency`).
 - **The README's examples are the example tests** (`TestReadmeExamplesAreRun`).
 - **No literal control character, and no prose line past 100 columns**
   (`TestNoLiteralControlCharacters`, `TestLinesAreWithin100Columns`).

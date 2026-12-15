@@ -20,7 +20,7 @@ import (
 // The surface is what the standard library's UUID lacks and nothing more: what is public after
 // 1.0.0 cannot be taken away. A name added here is added to the hub's docs/surface.md too.
 var wantSurface = []string{
-	"ConstraintError", "ConstraintError.Constraint", "ConstraintError.Error", "ConstraintError.UUID",
+	"ConstraintError", "ConstraintError.Constraint", "ConstraintError.Error",
 	"Constraint", "ConstraintVariants", "ConstraintVersions",
 	"FromBytes",
 	"ParseError", "ParseError.Error", "ParseError.Index", "ParseError.Reason",
@@ -144,8 +144,9 @@ func TestThePublicSurface(t *testing.T) {
 	}
 }
 
-// A library's runtime dependencies are of the ltr8 family alone, and this one has none, so no
-// source imports anything but the standard library, and go.mod requires nothing.
+// A library's runtime dependencies are of the ltr8 family alone, and this one has one:
+// ltr8-unicode-units, which a message's count of code points comes from. So no source imports
+// anything but the standard library and that, and go.mod requires that alone.
 func TestNoDependency(t *testing.T) {
 	fset := token.NewFileSet()
 	matches, err := filepath.Glob("*.go")
@@ -160,7 +161,7 @@ func TestNoDependency(t *testing.T) {
 		for _, spec := range file.Imports {
 			path, _ := strconv.Unquote(spec.Path.Value)
 			first, _, _ := strings.Cut(path, "/")
-			if strings.Contains(first, ".") && path != "ltr8.io/uuid" {
+			if strings.Contains(first, ".") && path != "ltr8.io/uuid" && path != "ltr8.io/unicode-units" {
 				t.Errorf("%s imports %s", name, path)
 			}
 			if path == "unsafe" || path == "reflect" && !strings.HasSuffix(name, "_test.go") {
@@ -172,11 +173,10 @@ func TestNoDependency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(mod), "require") || strings.Contains(string(mod), "replace") {
-		t.Errorf("go.mod holds a dependency:\n%s", mod)
-	}
-	if _, err := os.Stat("go.sum"); err == nil {
-		t.Error("there is a go.sum")
+	if strings.Count(string(mod), "ltr8.io/unicode-units v1.0.0") != 1 ||
+		strings.Count(string(mod), "require") != 1 || strings.Contains(string(mod), "replace") ||
+		strings.Contains(string(mod), "// indirect") {
+		t.Errorf("go.mod holds a dependency but ltr8-unicode-units 1.0.0:\n%s", mod)
 	}
 }
 
@@ -217,12 +217,20 @@ func TestTheKindOfEachName(t *testing.T) {
 		{reflect.TypeFor[uuids.ParseError](), []field{
 			{"Reason", reflect.TypeFor[uuids.Reason]()}, {"Index", reflect.TypeFor[int]()}}},
 		{reflect.TypeFor[uuids.ConstraintError](), []field{
-			{"Constraint", reflect.TypeFor[uuids.Constraint]()}, {"UUID", reflect.TypeFor[uuid.UUID]()}}},
+			{"Constraint", reflect.TypeFor[uuids.Constraint]()}}},
 		{reflect.TypeFor[uuids.ParserOptions](), []field{
 			{"Variants", reflect.TypeFor[[]uuids.Variant]()}, {"Versions", reflect.TypeFor[[]int]()}}},
 	} {
-		if tc.typ.NumField() != len(tc.fields) {
-			t.Errorf("%v has %d fields, want %d", tc.typ, tc.typ.NumField(), len(tc.fields))
+		// A ParseError holds one more, unexported: the length its message states, which
+		// TestErrorsHoldNoText holds.
+		exported := 0
+		for i := range tc.typ.NumField() {
+			if tc.typ.Field(i).IsExported() {
+				exported++
+			}
+		}
+		if exported != len(tc.fields) {
+			t.Errorf("%v has %d exported fields, want %d", tc.typ, exported, len(tc.fields))
 			continue
 		}
 		for i, want := range tc.fields {

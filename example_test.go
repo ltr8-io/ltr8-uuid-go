@@ -35,7 +35,7 @@ func ExampleParse() {
 	fmt.Println(err)
 	// Output:
 	// DIGIT 0
-	// uuids: text ends at index 35, before its 36th character
+	// uuids: text of 35 code points ends at index 35, before its 36th character
 }
 
 func ExampleNewParser() {
@@ -50,11 +50,11 @@ func ExampleNewParser() {
 	fmt.Println(err)
 	_, err = parser.Parse("c232ab00-9414-11ec-b3c8-9f6bdeced846") // A version 1.
 	if refusal, ok := errors.AsType[*uuids.ConstraintError](err); ok {
-		fmt.Println(refusal.Constraint, refusal.UUID)
+		fmt.Println(refusal.Constraint)
 	}
 	// Output:
 	// <nil>
-	// Versions c232ab00-9414-11ec-b3c8-9f6bdeced846
+	// Versions
 }
 
 func ExampleFromBytes() {

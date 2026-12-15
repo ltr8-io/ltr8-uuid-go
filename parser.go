@@ -106,7 +106,7 @@ func (p Parser) Parse(text string) (uuid.UUID, error) {
 		return uuid.UUID{}, err
 	}
 	if constraint := p.judge(id); constraint != "" {
-		return uuid.UUID{}, &ConstraintError{constraint, id}
+		return uuid.UUID{}, &ConstraintError{Constraint: constraint}
 	}
 	return id, nil
 }

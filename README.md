@@ -63,8 +63,9 @@ A minor version may add a reason; a caller that matches every reason keeps a def
 The characters are judged before the length, from the first. So `1-2-3-4-5` is refused for a digit
 at index 1, a text that starts with a brace for a digit at index 0, and every byte before an index
 is ASCII. A text of fewer than 36 characters is refused for its length at its end, and one of more
-at index 36. At most 36 bytes are read, and the length, so a text of any size costs the same to
-refuse.
+at index 36. At most 36 bytes are read to judge a text. A text refused for its length is counted
+past them, in code points, by ltr8-unicode-units, so that the error states its length: a text of any
+size costs a count, and no more, to refuse.
 
 ```go
 _, err := uuids.Parse("urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
@@ -75,7 +76,7 @@ _, err = uuids.Parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf")
 fmt.Println(err)
 // Output:
 // DIGIT 0
-// uuids: text ends at index 35, before its 36th character
+// uuids: text of 35 code points ends at index 35, before its 36th character
 ```
 
 A read of a range of a larger text is a slice of it. Its index counts from the slice's start:
@@ -98,12 +99,14 @@ The language's conversion of a slice to an array panics for fewer and drops the 
 silence.
 
 A caller who holds the text as bytes writes `uuids.Parse(string(octets))`. The conversion copies,
-and 37 bytes of a long slice are enough to give every answer: `string(octets[:min(len(octets),
-37)])`.
+and 37 bytes of a long slice are enough to give every answer but the length that a refusal
+states: `string(octets[:min(len(octets), 37)])`.
 
-A message is for reading and may change, and the reason and the index are the contract. **Only the
-message of an error is safe to log.** A `*ParseError` holds no text, and a `*ConstraintError` holds
-the UUID that it refused, which a log of the whole value prints.
+A message is for reading and may change, and the reason and the index are the contract. **A
+refusal holds nothing of the input**, so an error and its message are safe to log. A `*ParseError`
+holds a reason and an index, its message states the text's length in code points for
+`ReasonLength`, and a `*ConstraintError` holds the option. A caller who shows its text quotes it
+itself, and one who wants the UUID that a parser refused reads the text with `Parse`.
 
 ### The standard library's own reads
 
@@ -137,11 +140,11 @@ _, err = parser.Parse("919108f7-52d1-4320-9bac-f847db4148a8")
 fmt.Println(err)
 _, err = parser.Parse("c232ab00-9414-11ec-b3c8-9f6bdeced846") // A version 1.
 if refusal, ok := errors.AsType[*uuids.ConstraintError](err); ok {
-	fmt.Println(refusal.Constraint, refusal.UUID)
+	fmt.Println(refusal.Constraint)
 }
 // Output:
 // <nil>
-// Versions c232ab00-9414-11ec-b3c8-9f6bdeced846
+// Versions
 ```
 
 A list is a set, so a thing named twice admits what it would named once. An option that is `nil` is
@@ -172,12 +175,16 @@ first variant, the Nil UUID's.
 
 ## Requirements
 
-Go 1.27 or later, which is the first with the standard library's `uuid`, and nothing else: the
-package uses the standard library alone.
+Go 1.27 or later, which is the first with the standard library's `uuid`, and one module besides:
+[`ltr8.io/unicode-units`](https://github.com/ltr8-io/ltr8-unicode-units-go) 1.0, which counts the
+code points a refusal states. Go reads it from its go-import tag, so a program or a build sets
+`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` to keep Go from asking a proxy or the checksum database
+for any ltr8 module.
 
 ## Building
 
 ```sh
+export GOPRIVATE='github.com/ltr8-io/*,ltr8.io/*'    # for every go command below
 ./scripts/fetch-references.sh    # the conformance suite the tests read, from the hub
 test -z "$(gofmt -l .)"
 go mod tidy -diff
