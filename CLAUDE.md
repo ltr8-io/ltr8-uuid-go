@@ -90,8 +90,19 @@ is made here before that word, and **nothing asks the proxy or pkg.go.dev for th
 `go get`, `go install`, `go list -m` or `go mod download` of its path, and
 `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` is set in every command, and stays until the first
 release. A Go port is tagged with a minor or major version only when every port of the project is
-ready, and with a patch when it is ready itself. The steps are the standards' `docs/port-setup.md`,
-Go, Release.
+ready, and with a patch when it is ready itself.
+
+1. A pull request gives the changelog's `## Unreleased` section the version and the day,
+   `## <version> - <YYYY-MM-DD>`, and gives the README its install line,
+   `go get ltr8.io/uuid@<version>`, in place of "Nothing is released yet". No file holds a version:
+   the version of a module is its tag.
+2. Once CI is green for its merge commit on `main`, matched by SHA, and on the owner's word, that
+   commit is tagged `v<version>`. Pushing the tag is the owner's own act, and the tag is the
+   release. A tag is never moved or used again.
+3. After it, the proxy is asked once for the version,
+   `GOPROXY=proxy.golang.org go list -m ltr8.io/uuid@<version>`, so that pkg.go.dev shows it.
+
+The standards' `docs/port-setup.md`, Go, Release, lists the rest.
 
 ## Conventions
 
