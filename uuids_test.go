@@ -19,10 +19,10 @@ import (
 
 const sample = "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
 
-func refusal(t *testing.T, text string) *uuids.ParseError {
+func refusal(t *testing.T, text string) *uuids.SyntaxError {
 	t.Helper()
 	_, err := uuids.Parse(text)
-	syntax, ok := errors.AsType[*uuids.ParseError](err)
+	syntax, ok := errors.AsType[*uuids.SyntaxError](err)
 	if !ok {
 		t.Fatalf("%q: got %v, want a refusal of its text", text, err)
 	}
@@ -140,7 +140,7 @@ func TestAnyByteAfterAUUIDIsRefusedForTheLength(t *testing.T) {
 	}
 }
 
-func sameAnswer(a, b *uuids.ParseError) bool { return a.Reason == b.Reason && a.Index == b.Index }
+func sameAnswer(a, b *uuids.SyntaxError) bool { return a.Reason == b.Reason && a.Index == b.Index }
 
 func TestNothingPastThe36thByteChangesAnAnswer(t *testing.T) {
 	r := rand.New(rand.NewPCG(4, 9562))
@@ -158,7 +158,7 @@ func TestNothingPastThe36thByteChangesAnAnswer(t *testing.T) {
 			_, b := uuids.Parse(text)
 			// The reason and the index are the answer; a long text's count is of the whole of it.
 			if (a == nil) != (b == nil) ||
-				a != nil && !sameAnswer(a.(*uuids.ParseError), b.(*uuids.ParseError)) {
+				a != nil && !sameAnswer(a.(*uuids.SyntaxError), b.(*uuids.SyntaxError)) {
 				t.Fatalf("%q: %v, and with more after it, %v", head, a, b)
 			}
 		}
@@ -221,7 +221,7 @@ func TestErrorsHoldNoText(t *testing.T) {
 			t.Errorf("%q: %v", text, err)
 		}
 	}
-	for _, typ := range []reflect.Type{reflect.TypeFor[uuids.ParseError](), reflect.TypeFor[uuids.ConstraintError]()} {
+	for _, typ := range []reflect.Type{reflect.TypeFor[uuids.SyntaxError](), reflect.TypeFor[uuids.ConstraintError]()} {
 		for i := range typ.NumField() {
 			if kind := typ.Field(i).Type.Kind(); kind != reflect.String && kind != reflect.Int {
 				t.Errorf("%v.%s is a %v: it may hold the text", typ, typ.Field(i).Name, kind)
@@ -229,9 +229,9 @@ func TestErrorsHoldNoText(t *testing.T) {
 		}
 	}
 	// The length is stated by the message alone: no exported field holds it.
-	if typ := reflect.TypeFor[uuids.ParseError](); typ.NumField() != 3 || typ.Field(2).Name != "length" ||
+	if typ := reflect.TypeFor[uuids.SyntaxError](); typ.NumField() != 3 || typ.Field(2).Name != "length" ||
 		typ.Field(2).IsExported() {
-		t.Errorf("a ParseError has %d fields, the last %s", typ.NumField(), typ.Field(typ.NumField()-1).Name)
+		t.Errorf("a SyntaxError has %d fields, the last %s", typ.NumField(), typ.Field(typ.NumField()-1).Name)
 	}
 	if typ := reflect.TypeFor[uuids.ConstraintError](); typ.NumField() != 1 {
 		t.Errorf("a ConstraintError has %d fields", typ.NumField())
@@ -301,9 +301,9 @@ func TestMessages(t *testing.T) {
 		err  error
 		want string
 	}{
-		{&uuids.ParseError{Reason: uuids.ReasonLength, Index: 36}, long(0)},
-		{&uuids.ParseError{Reason: uuids.ReasonLength, Index: 13}, short(13)},
-		{&uuids.ParseError{}, "uuids:  at index 0"},
+		{&uuids.SyntaxError{Reason: uuids.ReasonLength, Index: 36}, long(0)},
+		{&uuids.SyntaxError{Reason: uuids.ReasonLength, Index: 13}, short(13)},
+		{&uuids.SyntaxError{}, "uuids:  at index 0"},
 		{&uuids.ConstraintError{Constraint: uuids.ConstraintVariants},
 			"uuids: the UUID is refused by Variants"},
 		{&uuids.ConstraintError{Constraint: uuids.ConstraintVersions},
@@ -389,7 +389,7 @@ func TestARangeOfALargerText(t *testing.T) {
 				}
 				continue
 			}
-			if got, ok := errors.AsType[*uuids.ParseError](err); !ok || got.Reason != tc.wantReason || got.Index != tc.wantIndex {
+			if got, ok := errors.AsType[*uuids.SyntaxError](err); !ok || got.Reason != tc.wantReason || got.Index != tc.wantIndex {
 				t.Errorf("%q: %v", larger, err)
 			}
 		}
@@ -678,7 +678,7 @@ func TestZeroValues(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(made, parser) {
 		t.Errorf("a parser made of no option is not the zero one: %v", err)
 	}
-	for _, s := range []string{(&uuids.ParseError{}).Error(), (&uuids.ConstraintError{}).Error()} {
+	for _, s := range []string{(&uuids.SyntaxError{}).Error(), (&uuids.ConstraintError{}).Error()} {
 		if s == "" {
 			t.Error("the zero error says nothing")
 		}
@@ -762,7 +762,7 @@ func TestOptions(t *testing.T) {
 			t.Errorf("%s: %v, want %q", tc.name, err, tc.refused)
 			continue
 		}
-		if _, isSyntax := errors.AsType[*uuids.ParseError](err); isSyntax {
+		if _, isSyntax := errors.AsType[*uuids.SyntaxError](err); isSyntax {
 			t.Errorf("%s: options are refused with the error of a text", tc.name)
 		}
 		if _, isConstraint := errors.AsType[*uuids.ConstraintError](err); isConstraint {
@@ -839,7 +839,7 @@ func TestWhichOptionRefuses(t *testing.T) {
 		}
 	}
 	// A text that is no UUID's is refused for that, before an option is judged.
-	if _, err := parser.Parse("00000000-0000-0000-0000-00000000000"); !errors.As(err, new(*uuids.ParseError)) {
+	if _, err := parser.Parse("00000000-0000-0000-0000-00000000000"); !errors.As(err, new(*uuids.SyntaxError)) {
 		t.Errorf("got %v", err)
 	}
 }

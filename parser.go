@@ -98,7 +98,7 @@ func (p Parser) judge(id uuid.UUID) Constraint {
 }
 
 // Parse reads text as [Parse] does. A text that is no UUID's is refused first, with a
-// [*ParseError]. A UUID that the options do not admit is refused with a [*ConstraintError] that
+// [*SyntaxError]. A UUID that the options do not admit is refused with a [*ConstraintError] that
 // names the option. The UUID beside either is the zero value.
 func (p Parser) Parse(text string) (uuid.UUID, error) {
 	id, err := Parse(text)

@@ -122,7 +122,7 @@ func checkText(t *testing.T, text string) {
 	digits, reason, index := another(text)
 	id, err := uuids.Parse(text)
 	if reason != "" {
-		refusal, ok := err.(*uuids.ParseError)
+		refusal, ok := err.(*uuids.SyntaxError)
 		if !ok || string(refusal.Reason) != reason || refusal.Index != index || id != (uuid.UUID{}) {
 			t.Fatalf("%q: got %v, %v, want %s at %d", text, id, err, reason, index)
 		}
@@ -132,7 +132,7 @@ func checkText(t *testing.T, text string) {
 		// The zero Parser gives the error itself, and no wrapper that errors.As would see through.
 		var zero uuids.Parser
 		_, zeroErr := zero.Parse(text)
-		if got, ok := zeroErr.(*uuids.ParseError); !ok || *got != *refusal || zero.Valid(text) {
+		if got, ok := zeroErr.(*uuids.SyntaxError); !ok || *got != *refusal || zero.Valid(text) {
 			t.Fatalf("%q: the Parser gives %v", text, zeroErr)
 		}
 		return

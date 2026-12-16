@@ -28,7 +28,7 @@ func Example() {
 
 func ExampleParse() {
 	_, err := uuids.Parse("urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
-	if refusal, ok := errors.AsType[*uuids.ParseError](err); ok {
+	if refusal, ok := errors.AsType[*uuids.SyntaxError](err); ok {
 		fmt.Println(refusal.Reason, refusal.Index)
 	}
 	_, err = uuids.Parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf")
@@ -73,7 +73,7 @@ func ExampleParse_range() {
 	id, err := uuids.Parse(line[3:39])
 	fmt.Println(id, err)
 	_, err = uuids.Parse(line[3:40]) // An index counts from the slice's start.
-	if refusal, ok := errors.AsType[*uuids.ParseError](err); ok {
+	if refusal, ok := errors.AsType[*uuids.SyntaxError](err); ok {
 		fmt.Println(refusal.Reason, refusal.Index)
 	}
 	// Output:
