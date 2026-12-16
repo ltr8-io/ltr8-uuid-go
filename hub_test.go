@@ -326,7 +326,7 @@ func optionsOf(c suiteCase) (options uuids.ParserOptions, unholdable bool, err e
 }
 
 func judge(c suiteCase, id uuid.UUID, err error) error {
-	var syntax *uuids.ParseError
+	var syntax *uuids.SyntaxError
 	var constraint *uuids.ConstraintError
 	isSyntax, isConstraint := errors.As(err, &syntax), errors.As(err, &constraint)
 	switch {
@@ -452,7 +452,7 @@ func TestBytesThatLookLikeALoneSurrogate(t *testing.T) {
 		{"f81d4fae\xed\xa0\x80" + "7dec-11d0-a765-00a0c91e6bf6", uuids.ReasonSeparator, 8},
 	} {
 		_, err := uuids.Parse(tc.text)
-		if refusal, ok := errors.AsType[*uuids.ParseError](err); !ok || refusal.Reason != tc.reason || refusal.Index != tc.index {
+		if refusal, ok := errors.AsType[*uuids.SyntaxError](err); !ok || refusal.Reason != tc.reason || refusal.Index != tc.index {
 			t.Errorf("%q: %v", tc.text, err)
 		}
 	}

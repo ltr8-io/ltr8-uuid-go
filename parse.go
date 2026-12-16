@@ -50,7 +50,7 @@ func scan(text string) (id uuid.UUID, reason Reason, index int) {
 // no braces, no "urn:uuid:" prefix, no form without hyphens, no space before or after, no digit of
 // another script.
 //
-// A text that is refused gives a [*ParseError], and the UUID beside it is the zero value. At most
+// A text that is refused gives a [*SyntaxError], and the UUID beside it is the zero value. At most
 // 36 bytes are read to judge a text, and the length. A text refused for its length is counted in
 // code points, by ltr8-unicode-units, for the error to state.
 func Parse(text string) (uuid.UUID, error) {
@@ -62,7 +62,7 @@ func Parse(text string) (uuid.UUID, error) {
 			// one is counted by ltr8-unicode-units, one for each ill-formed subpart.
 			length = units.CodePointsInString(text)
 		}
-		return uuid.UUID{}, &ParseError{Reason: reason, Index: index, length: length}
+		return uuid.UUID{}, &SyntaxError{Reason: reason, Index: index, length: length}
 	}
 	return id, nil
 }

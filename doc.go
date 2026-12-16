@@ -6,7 +6,7 @@
 // without hyphens too, so it is no stand-in. A text is written by [uuid.UUID.String], and ordered
 // by [uuid.UUID.Compare], which are the standard library's.
 //
-// [Parse] refuses with a [*ParseError]. A [Parser] made from [ParserOptions] admits the UUIDs of
+// [Parse] refuses with a [*SyntaxError]. A [Parser] made from [ParserOptions] admits the UUIDs of
 // some variants and versions alone, and refuses another with a [*ConstraintError]. [VariantOf],
 // [VersionOf], [TimestampField] and [TimeOf] say what the bits of a UUID mean.
 //

@@ -1,6 +1,7 @@
 package uuids_test
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -22,8 +23,8 @@ import (
 var wantSurface = []string{
 	"ConstraintError", "ConstraintError.Constraint", "ConstraintError.Error",
 	"Constraint", "ConstraintVariants", "ConstraintVersions",
-	"FromBytes",
-	"ParseError", "ParseError.Error", "ParseError.Index", "ParseError.Reason",
+	"FromBytes", "ParserError",
+	"SyntaxError", "SyntaxError.Error", "SyntaxError.Index", "SyntaxError.Reason",
 	"Parse", "Parser", "Parser.Parse", "Parser.Valid", "ParserOptions", "ParserOptions.Variants",
 	"ParserOptions.Versions", "NewParser",
 	"Reason", "ReasonDigit", "ReasonLength", "ReasonSeparator",
@@ -196,12 +197,12 @@ func TestTheKindOfEachName(t *testing.T) {
 		t.Errorf("the names are %v", names)
 	}
 	errorType := reflect.TypeFor[error]()
-	for _, value := range []any{uuids.ParseError{}, uuids.ConstraintError{}, uuids.Parser{}, uuids.ParserOptions{}} {
+	for _, value := range []any{uuids.SyntaxError{}, uuids.ConstraintError{}, uuids.Parser{}, uuids.ParserOptions{}} {
 		if reflect.TypeOf(value).Implements(errorType) {
 			t.Errorf("a %T as a value is an error: only its pointer is", value)
 		}
 	}
-	for _, value := range []any{&uuids.ParseError{}, &uuids.ConstraintError{}} {
+	for _, value := range []any{&uuids.SyntaxError{}, &uuids.ConstraintError{}} {
 		if !reflect.TypeOf(value).Implements(errorType) {
 			t.Errorf("a %T is no error", value)
 		}
@@ -214,14 +215,14 @@ func TestTheKindOfEachName(t *testing.T) {
 		typ    reflect.Type
 		fields []field
 	}{
-		{reflect.TypeFor[uuids.ParseError](), []field{
+		{reflect.TypeFor[uuids.SyntaxError](), []field{
 			{"Reason", reflect.TypeFor[uuids.Reason]()}, {"Index", reflect.TypeFor[int]()}}},
 		{reflect.TypeFor[uuids.ConstraintError](), []field{
 			{"Constraint", reflect.TypeFor[uuids.Constraint]()}}},
 		{reflect.TypeFor[uuids.ParserOptions](), []field{
 			{"Variants", reflect.TypeFor[[]uuids.Variant]()}, {"Versions", reflect.TypeFor[[]int]()}}},
 	} {
-		// A ParseError holds one more, unexported: the length its message states, which
+		// A SyntaxError holds one more, unexported: the length its message states, which
 		// TestErrorsHoldNoText holds.
 		exported := 0
 		for i := range tc.typ.NumField() {
@@ -254,10 +255,32 @@ func TestTheKindOfEachName(t *testing.T) {
 	if m, ok := reflect.TypeFor[uuids.Parser]().MethodByName("Parse"); !ok || m.Type.NumIn() != 2 {
 		t.Error("Parser has no Parse of a value")
 	}
-	if _, ok := reflect.TypeFor[*uuids.ParseError]().MethodByName("Error"); !ok {
+	if _, ok := reflect.TypeFor[*uuids.SyntaxError]().MethodByName("Error"); !ok {
 		t.Error("no Error")
 	}
-	if got := reflect.TypeFor[uuids.ParseError]().NumMethod() + reflect.TypeFor[uuids.ConstraintError]().NumMethod(); got != 0 {
+	if got := reflect.TypeFor[uuids.SyntaxError]().NumMethod() + reflect.TypeFor[uuids.ConstraintError]().NumMethod(); got != 0 {
 		t.Errorf("a value of an error type has %d methods", got)
+	}
+}
+
+// A ParserError is a *SyntaxError or a *ConstraintError, and errors.As finds either by it.
+func TestParserError(t *testing.T) {
+	for _, text := range []string{"x", "00000000-0000-0000-0000-00000000000"} {
+		_, err := uuids.Parse(text)
+		if pe, ok := errors.AsType[uuids.ParserError](err); !ok || pe == nil {
+			t.Errorf("Parse(%q): %v is no ParserError", text, err)
+		}
+	}
+	parser, err := uuids.NewParser(uuids.ParserOptions{Versions: []int{4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = parser.Parse("00000000-0000-1000-8000-000000000000")
+	var pe uuids.ParserError
+	if !errors.As(err, &pe) {
+		t.Fatalf("%v is no ParserError", err)
+	}
+	if _, ok := pe.(*uuids.ConstraintError); !ok {
+		t.Errorf("a %T", pe)
 	}
 }

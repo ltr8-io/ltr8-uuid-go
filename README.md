@@ -48,9 +48,12 @@ unsigned numbers, the order of section 6.11. Its octets are
 
 ### What it refuses
 
-A read of a text that is no UUID's gives a `*ParseError`, which `errors.AsType` or `errors.As`
-finds. Its `Reason` is one of three, the same in every port of the project, and its `Index` counts
-bytes from the start of the text given:
+A read of a text that is no UUID's gives a `*SyntaxError`, which `errors.AsType` or `errors.As`
+finds, and an option's refusal a `*ConstraintError`. Both are a `ParserError`, an interface that
+these two types alone implement, so `errors.As` with a `ParserError` finds either, and a type switch
+over one has a `default`: a later version may add a kind. A `*SyntaxError`'s `Reason` is one of
+three, the same in every port of the project, and its `Index` counts bytes from the start of the
+text given:
 
 | `Reason` | What is wrong |
 |---|---|
@@ -69,7 +72,7 @@ size costs a count, and no more, to refuse.
 
 ```go
 _, err := uuids.Parse("urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
-if refusal, ok := errors.AsType[*uuids.ParseError](err); ok {
+if refusal, ok := errors.AsType[*uuids.SyntaxError](err); ok {
 	fmt.Println(refusal.Reason, refusal.Index)
 }
 _, err = uuids.Parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf")
@@ -86,7 +89,7 @@ line := "id=f81d4fae-7dec-11d0-a765-00a0c91e6bf6;"
 id, err := uuids.Parse(line[3:39])
 fmt.Println(id, err)
 _, err = uuids.Parse(line[3:40]) // An index counts from the slice's start.
-if refusal, ok := errors.AsType[*uuids.ParseError](err); ok {
+if refusal, ok := errors.AsType[*uuids.SyntaxError](err); ok {
 	fmt.Println(refusal.Reason, refusal.Index)
 }
 // Output:
@@ -103,7 +106,7 @@ and 37 bytes of a long slice are enough to give every answer but the length that
 states: `string(octets[:min(len(octets), 37)])`.
 
 A message is for reading and may change, and the reason and the index are the contract. **A
-refusal holds nothing of the input**, so an error and its message are safe to log. A `*ParseError`
+refusal holds nothing of the input**, so an error and its message are safe to log. A `*SyntaxError`
 holds a reason and an index, its message states the text's length in code points for
 `ReasonLength`, and a `*ConstraintError` holds the option. A caller who shows its text quotes it
 itself, and one who wants the UUID that a parser refused reads the text with `Parse`.

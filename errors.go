@@ -19,10 +19,21 @@ const (
 	ReasonDigit Reason = "DIGIT"
 )
 
-// A ParseError is the refusal of a text that is no UUID's. The characters are judged before the
+// A ParserError is a refusal of a read: a [*SyntaxError] or a [*ConstraintError], and no other type
+// implements it, so a caller finds either with errors.As and a pointer to a ParserError. A later
+// version may add a kind of refusal, so a type switch over a ParserError has a default.
+type ParserError interface {
+	error
+	parserError()
+}
+
+func (*SyntaxError) parserError()     {}
+func (*ConstraintError) parserError() {}
+
+// A SyntaxError is the refusal of a text that is no UUID's. The characters are judged before the
 // length, from the first, so every byte before Index is ASCII. It holds nothing of the text: a
 // reason, an index and a count, and its message quotes none and names no character of it.
-type ParseError struct {
+type SyntaxError struct {
 	// Reason is why the text is refused.
 	Reason Reason
 	// Index counts bytes from the start of the text given.
@@ -34,7 +45,7 @@ type ParseError struct {
 }
 
 // Error says what is wrong and where, and quotes none of the text.
-func (e *ParseError) Error() string {
+func (e *SyntaxError) Error() string {
 	switch {
 	case e.Reason == ReasonDigit:
 		return fmt.Sprintf("uuids: no hexadecimal digit at index %d", e.Index)
