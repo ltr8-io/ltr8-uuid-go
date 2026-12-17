@@ -27,9 +27,6 @@ jobs:
     env:
       # The Go that is tested is the one installed, and never one that Go fetches for itself.
       GOTOOLCHAIN: local
-      # ltr8.io's go-import tag names GitHub, and no proxy or checksum database is asked of an ltr8
-      # module.
-      GOPRIVATE: github.com/ltr8-io/*,ltr8.io/*
     steps:
       - uses: actions/checkout@v7
 

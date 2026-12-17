@@ -43,7 +43,6 @@ Five rules are the project's:
 **This list is the CI job, in order** (`.github/workflows/ci.yml`).
 
 ```bash
-export GOPRIVATE='github.com/ltr8-io/*,ltr8.io/*'
 ./scripts/fetch-references.sh      # the hub's suite, at its pinned commit
 test -z "$(gofmt -l .)"
 go mod tidy -diff
@@ -87,11 +86,8 @@ line. CI is matched to the head commit: `gh run list --commit "$(git rev-parse H
 
 A release waits for the owner's word. **A tag `vX.Y.Z` is the release**: there is no registry to
 hold it for a review, and Go's module proxy keeps for good the first copy it is asked for. So no tag
-is made here before that word, and **nothing asks the proxy or pkg.go.dev for this module**: no
-`go get`, `go install`, `go list -m` or `go mod download` of its path, and
-`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` is set in every command, and stays until the standards'
-setup notes take it out. A Go port is tagged with a minor or major version only when every port of
-the project is ready, and with a patch when it is ready itself.
+is made here before that word. A Go port is tagged with a minor or major version only when every
+port of the project is ready, and with a patch when it is ready itself.
 
 1. A pull request gives the changelog's `## Unreleased` section the version and the day,
    `## <version> - <YYYY-MM-DD>`, and gives the README its install line,
@@ -108,8 +104,6 @@ The standards' `docs/port-setup.md`, Go, Release, lists the rest.
 ## Conventions
 
 - Go 1.27.0 and one dependency, `ltr8.io/unicode-units` 1.0.1, for the tests too. No `unsafe`.
-  `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` is set in CI and for every `go` command: Go then reads
-  ltr8.io's go-import tag and clones from GitHub, and asks no proxy or checksum database.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
   "no longer". An edit deletes the comments it makes untrue. A doc comment of the public surface is
   the one place a comment says what.
