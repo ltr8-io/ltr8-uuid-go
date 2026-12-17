@@ -174,10 +174,10 @@ func TestNoDependency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(string(mod), "ltr8.io/unicode-units v1.0.0") != 1 ||
+	if strings.Count(string(mod), "ltr8.io/unicode-units v1.0.1") != 1 ||
 		strings.Count(string(mod), "require") != 1 || strings.Contains(string(mod), "replace") ||
 		strings.Contains(string(mod), "// indirect") {
-		t.Errorf("go.mod holds a dependency but ltr8-unicode-units 1.0.0:\n%s", mod)
+		t.Errorf("go.mod holds a dependency but ltr8-unicode-units 1.0.1:\n%s", mod)
 	}
 }
 

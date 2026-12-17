@@ -16,7 +16,9 @@ It is the Go port of the ltr8-uuid project, one library in several languages, wh
 https://ltr8.io/uuid/go/, and the documentation of the ltr8 libraries is published at
 https://ltr8.io.
 
-Nothing is released yet.
+```
+go get ltr8.io/uuid@v1.0.0
+```
 
 ## Use
 
@@ -180,15 +182,12 @@ first variant, the Nil UUID's.
 ## Requirements
 
 Go 1.27 or later, which is the first with the standard library's `uuid`, and one module besides:
-[`ltr8.io/unicode-units`](https://github.com/ltr8-io/ltr8-unicode-units-go) 1.0, which counts the
-code points a refusal states. Go reads it from its go-import tag, so a program or a build sets
-`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` to keep Go from asking a proxy or the checksum database
-for any ltr8 module.
+[`ltr8.io/unicode-units`](https://github.com/ltr8-io/ltr8-unicode-units-go) 1.0.1, which counts the
+code points a refusal states.
 
 ## Building
 
 ```sh
-export GOPRIVATE='github.com/ltr8-io/*,ltr8.io/*'    # for every go command below
 ./scripts/fetch-references.sh    # the conformance suite the tests read, from the hub
 test -z "$(gofmt -l .)"
 go mod tidy -diff

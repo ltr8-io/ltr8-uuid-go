@@ -3,7 +3,7 @@
 What each version of `ltr8.io/uuid` changed. Its `MAJOR.MINOR` is the project's, the same in every
 port; its patch is this port's own.
 
-## Unreleased
+## 1.0.0 - 2026-12-17
 
 The first release: RFC 9562's UUID for Go. It reads, writes and inspects a UUID, and makes none
 ([ltr8-io/ltr8-uuid#25](https://github.com/ltr8-io/ltr8-uuid/issues/25)).
@@ -24,5 +24,5 @@ The first release: RFC 9562's UUID for Go. It reads, writes and inspects a UUID,
   A `*SyntaxError` for `ReasonLength` states the text's length in code points, each ill-formed
   subpart of UTF-8 one ([ltr8-io/ltr8-uuid#35](https://github.com/ltr8-io/ltr8-uuid/issues/35)).
 
-It needs Go 1.27 or later, and depends on `ltr8.io/unicode-units` 1.0, which counts that length
+It needs Go 1.27 or later, and depends on `ltr8.io/unicode-units` 1.0.1, which counts that length
 ([ltr8-io/ltr8-uuid#32](https://github.com/ltr8-io/ltr8-uuid/issues/32)).
