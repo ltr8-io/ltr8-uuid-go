@@ -35,7 +35,8 @@ Five rules are the project's:
   its fix is released in every port it names. No issue is opened here, and no pull request is
   taken from outside the project (`CONTRIBUTING.md`): a change is made in every port at once.
 - **The `MAJOR.MINOR` is the project's**, the same in every port, and the patch is this port's own.
-  No file here holds a version: a Go module's version is its tag, and the owner agrees one first.
+  No file of the build holds this module's version: a Go module's version is its tag, and the owner
+  agrees one first.
 
 ## Build
 
@@ -88,19 +89,19 @@ A release waits for the owner's word. **A tag `vX.Y.Z` is the release**: there i
 hold it for a review, and Go's module proxy keeps for good the first copy it is asked for. So no tag
 is made here before that word, and **nothing asks the proxy or pkg.go.dev for this module**: no
 `go get`, `go install`, `go list -m` or `go mod download` of its path, and
-`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` is set in every command, and stays until the first
-release. A Go port is tagged with a minor or major version only when every port of the project is
-ready, and with a patch when it is ready itself.
+`GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` is set in every command, and stays until the standards'
+setup notes take it out. A Go port is tagged with a minor or major version only when every port of
+the project is ready, and with a patch when it is ready itself.
 
 1. A pull request gives the changelog's `## Unreleased` section the version and the day,
    `## <version> - <YYYY-MM-DD>`, and gives the README its install line,
-   `go get ltr8.io/uuid@<version>`, in place of "Nothing is released yet". No file holds a version:
+   `go get ltr8.io/uuid@v<version>`, in place of "Nothing is released yet". No file holds a version:
    the version of a module is its tag.
 2. Once CI is green for its merge commit on `main`, matched by SHA, and on the owner's word, that
    commit is tagged `v<version>`. Pushing the tag is the owner's own act, and the tag is the
    release. A tag is never moved or used again.
 3. After it, the proxy is asked once for the version,
-   `GOPROXY=proxy.golang.org go list -m ltr8.io/uuid@<version>`, so that pkg.go.dev shows it.
+   `GOPROXY=proxy.golang.org go list -m ltr8.io/uuid@v<version>`, so that pkg.go.dev shows it.
 
 The standards' `docs/port-setup.md`, Go, Release, lists the rest.
 
