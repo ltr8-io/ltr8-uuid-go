@@ -106,7 +106,7 @@ The standards' `docs/port-setup.md`, Go, Release, lists the rest.
 
 ## Conventions
 
-- Go 1.27.0 and one dependency, `ltr8.io/unicode-units` 1.0.0, for the tests too. No `unsafe`.
+- Go 1.27.0 and one dependency, `ltr8.io/unicode-units` 1.0.1, for the tests too. No `unsafe`.
   `GOPRIVATE=github.com/ltr8-io/*,ltr8.io/*` is set in CI and for every `go` command: Go then reads
   ltr8.io's go-import tag and clones from GitHub, and asks no proxy or checksum database.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
