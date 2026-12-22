@@ -13,7 +13,7 @@ and `uuids`, so one file imports both.
 
 It is the Go port of the ltr8-uuid project, one library in several languages, whose hub is
 [ltr8-io/ltr8-uuid](https://github.com/ltr8-io/ltr8-uuid). This port's page is
-https://ltr8.io/uuid/go/, and the documentation of the ltr8 libraries is published at
+https://ltr8.io/uuid/go, and the documentation of the ltr8 libraries is published at
 https://ltr8.io.
 
 ```
