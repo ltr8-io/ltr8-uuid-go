@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"reflect"
 	"strconv"
@@ -217,14 +218,24 @@ func uuidOptions(options map[string]any, callers *Callers) (any, error) {
 	if list, ok := options["versions"].([]any); ok {
 		o.Versions = []int{}
 		for _, v := range list {
-			n := v.(int64)
-			if int64(int(n)) != n {
-				return nil, fmt.Errorf("the version %d is past an int", n)
-			}
-			o.Versions = append(o.Versions, int(n))
+			o.Versions = append(o.Versions, uuidVersionOf(v.(int64)))
 		}
 	}
 	return o, nil
+}
+
+// uuidVersionOf is a version as an int holds it. A version past an int, which only an int of 32
+// bits meets, of the two cases that list 2^53 - 1 of either sign, is given as the int's bound of
+// its sign: a caller cannot give more, and NewFormat refuses it as outside 0 to 15, as it refuses
+// the version the case lists.
+func uuidVersionOf(n int64) int {
+	switch {
+	case n > math.MaxInt:
+		return math.MaxInt
+	case n < math.MinInt:
+		return math.MinInt
+	}
+	return int(n)
 }
 
 // ── the refusals ────────────────────────────────────────────────────────────────────────────
