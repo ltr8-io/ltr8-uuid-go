@@ -120,24 +120,19 @@ func instantOf(t time.Time) *big.Int {
 func checkText(t *testing.T, text string) {
 	t.Helper()
 	digits, reason, index := another(text)
-	id, err := uuids.Parse(text)
+	id, err := uuids.Standard.Parse(text)
 	if reason != "" {
 		refusal, ok := err.(*uuids.SyntaxError)
 		if !ok || string(refusal.Reason) != reason || refusal.Index != index || id != (uuid.UUID{}) {
 			t.Fatalf("%q: got %v, %v, want %s at %d", text, id, err, reason, index)
 		}
-		if uuids.Valid(text) {
+		if uuids.Standard.Valid(text) {
 			t.Fatalf("%q: Valid", text)
 		}
-		// The zero Parser gives the error itself, and no wrapper that errors.As would see through.
-		var zero uuids.Parser
-		_, zeroErr := zero.Parse(text)
-		if got, ok := zeroErr.(*uuids.SyntaxError); !ok || *got != *refusal || zero.Valid(text) {
-			t.Fatalf("%q: the Parser gives %v", text, zeroErr)
-		}
+		checkForms(t, uuids.Standard, text, id, err)
 		return
 	}
-	if err != nil || !uuids.Valid(text) {
+	if err != nil || !uuids.Standard.Valid(text) {
 		t.Fatalf("%q: refused: %v", text, err)
 	}
 	if got := hex.EncodeToString(id[:]); got != digits {
@@ -146,6 +141,7 @@ func checkText(t *testing.T, text string) {
 	if id.String() != strings.ToLower(text) {
 		t.Fatalf("%q: written %s", text, id)
 	}
+	checkForms(t, uuids.Standard, text, id, err)
 	checkFields(t, text, id, readFields(digits))
 }
 
@@ -234,7 +230,7 @@ func TestRandomTextsAgainstASecondReading(t *testing.T) {
 	for range 200000 {
 		text := randomText(r)
 		checkText(t, text)
-		if uuids.Valid(text) {
+		if uuids.Standard.Valid(text) {
 			accepted++
 		}
 	}
@@ -266,7 +262,7 @@ func TestRandomOptionsAgainstASecondReading(t *testing.T) {
 		uuids.VariantMicrosoftCompatible, uuids.VariantReservedFuture}
 	built, refused := 0, 0
 	for range 20000 {
-		var options uuids.ParserOptions
+		var options uuids.Options
 		var variants map[string]bool
 		var versions map[int]bool
 		if r.IntN(3) > 0 {
@@ -283,11 +279,11 @@ func TestRandomOptionsAgainstASecondReading(t *testing.T) {
 				options.Versions, versions[v] = append(options.Versions, v), true
 			}
 		}
-		parser, err := uuids.NewParser(options)
+		format, err := uuids.NewFormat(options)
 		makes := (variants == nil || len(variants) > 0) && (versions == nil || len(versions) > 0) &&
 			(variants == nil || versions == nil || variants["IETF"])
-		if (err == nil) != makes {
-			t.Fatalf("%+v: %v, want a parser: %v", options, err, makes)
+		if (err == nil) != makes || (format == nil) == makes {
+			t.Fatalf("%+v: %v, want a format: %v", options, err, makes)
 		}
 		if err != nil {
 			refused++
@@ -295,31 +291,139 @@ func TestRandomOptionsAgainstASecondReading(t *testing.T) {
 		}
 		built++
 		for range 5 {
-			text := randomUUID(r).String()
-			f := readFields(strings.ReplaceAll(text, "-", ""))
-			want := ""
-			switch {
-			case variants != nil && !variants[f.variant]:
-				want = "Variants"
-			case versions != nil && (!f.hasVersion || !versions[f.version]):
-				want = "Versions"
+			id := randomUUID(r)
+			text := id.String()
+			if r.IntN(2) == 0 {
+				text = strings.ToUpper(text)
 			}
-			id, err := parser.Parse(text)
-			got := ""
+			want := wantConstraint(id, variants, versions)
+			got, err := format.Parse(text)
 			if refusal, ok := err.(*uuids.ConstraintError); ok { // The type itself, not a wrapped one.
-				got = string(refusal.Constraint)
-			} else if err != nil {
-				t.Fatal(err)
+				if string(refusal.Constraint) != want {
+					t.Fatalf("%+v, %s: refused by %q, want %q", options, text, refusal.Constraint, want)
+				}
+			} else if err != nil || want != "" || got != id {
+				t.Fatalf("%+v, %s: %v, %v, want a refusal by %q", options, text, got, err, want)
 			}
-			if got != want || parser.Valid(text) != (want == "") {
-				t.Fatalf("%+v, %s: refused by %q, want %q", options, text, got, want)
-			}
-			if (want == "") != (id != uuid.UUID{}) {
-				t.Fatalf("%+v, %s: UUID %v beside %v", options, text, id, err)
-			}
+			checkForms(t, format, text, got, err)
+			checkWrite(t, format, id, want)
 		}
 	}
 	if built < 2000 || refused < 2000 {
-		t.Errorf("%d parsers made, %d refused", built, refused)
+		t.Errorf("%d formats made, %d refused", built, refused)
+	}
+}
+
+// wantConstraint is the option that refuses id by the second reading, the variants first, and ""
+// where none does. A nil set is an option not set.
+func wantConstraint(id uuid.UUID, variants map[string]bool, versions map[int]bool) string {
+	f := readFields(hex.EncodeToString(id[:]))
+	switch {
+	case variants != nil && !variants[f.variant]:
+		return "Variants"
+	case versions != nil && (!f.hasVersion || !versions[f.version]):
+		return "Versions"
+	}
+	return ""
+}
+
+// checkWrite holds every write of a UUID by a format to the option that want names, or to its
+// text in lower case where it names none: after what dst held, and with dst as it was where it is
+// refused.
+func checkWrite(t *testing.T, f *uuids.Format, id uuid.UUID, want string) {
+	t.Helper()
+	most, least := halvesOf(id)
+	for name, write := range map[string]func([]byte) ([]byte, error){
+		"Append":       func(dst []byte) ([]byte, error) { return f.Append(dst, id) },
+		"AppendHalves": func(dst []byte) ([]byte, error) { return f.AppendHalves(dst, most, least) },
+	} {
+		dst := append(make([]byte, 0, 40), "x"...)
+		written, err := write(dst)
+		if want != "" {
+			refusal, ok := err.(*uuids.ConstraintError)
+			if !ok || string(refusal.Constraint) != want || len(written) != 1 || &written[0] != &dst[0] {
+				t.Fatalf("%s of %v: %q, %v, want a refusal by %s", name, id, written, err, want)
+			}
+			continue
+		}
+		if err != nil || string(written) != "x"+id.String() {
+			t.Fatalf("%s of %v: %q, %v", name, id, written, err)
+		}
+		if back, err := f.Parse(string(written[1:])); err != nil || back != id {
+			t.Fatalf("%s of %v reads back as %v, %v", name, id, back, err)
+		}
+	}
+	if f.Writable(id) != (want == "") || f.WritableHalves(most, least) != (want == "") {
+		t.Fatalf("%v: Writable %v, WritableHalves %v, want %v", id, f.Writable(id),
+			f.WritableHalves(most, least), want == "")
+	}
+}
+
+// The writes under options, as the hub's family writing-options states them and past it: every set
+// of variants, and sets of versions of one, two with a gap, the ends, all sixteen and one named
+// twice, against a UUID of each first digit of the fourth group and each version digit, the Nil
+// and the Max among them, each held to the second reading. The options are those the read takes,
+// and the write refuses what the read of its text refuses.
+func TestWritesUnderOptionsAgainstASecondReading(t *testing.T) {
+	names := []uuids.Variant{uuids.VariantNCSCompatible, uuids.VariantIETF,
+		uuids.VariantMicrosoftCompatible, uuids.VariantReservedFuture}
+	versionSets := [][]int{nil, {0}, {15}, {4}, {7}, {1, 3}, {4, 4}, {6, 7, 8}, {0, 15},
+		{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}}
+	var ids []uuid.UUID
+	for variantDigit := range 16 {
+		for versionDigit := range 16 {
+			id := uuid.MustParse(sample)
+			id[8] = byte(variantDigit<<4) | id[8]&0x0f
+			id[6] = byte(versionDigit<<4) | id[6]&0x0f
+			ids = append(ids, id)
+		}
+	}
+	ids = append(ids, uuid.Nil(), uuid.Max())
+	written, refused := 0, 0
+	for variantBits := range 17 { // 16 is the option unset.
+		for _, versionList := range versionSets {
+			var options uuids.Options
+			var variants map[string]bool
+			if variantBits < 16 {
+				options.Variants, variants = []uuids.Variant{}, map[string]bool{}
+				for i, name := range names {
+					if variantBits>>i&1 == 1 {
+						options.Variants, variants[string(name)] = append(options.Variants, name), true
+					}
+				}
+				if variantBits == 3 { // A set out of Table 1's order, and one that names a variant twice.
+					options.Variants = []uuids.Variant{names[1], names[0], names[1]}
+				}
+			}
+			var versions map[int]bool
+			if versionList != nil {
+				options.Versions, versions = versionList, map[int]bool{}
+				for _, v := range versionList {
+					versions[v] = true
+				}
+			}
+			format, err := uuids.NewFormat(options)
+			if variantBits == 0 || versions != nil && variants != nil && !variants["IETF"] {
+				if err == nil {
+					t.Fatalf("%+v makes a format", options)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatalf("%+v: %v", options, err)
+			}
+			for _, id := range ids {
+				want := wantConstraint(id, variants, versions)
+				checkWrite(t, format, id, want)
+				if want == "" {
+					written++
+				} else {
+					refused++
+				}
+			}
+		}
+	}
+	if written < 3000 || refused < 10000 {
+		t.Errorf("%d written and %d refused", written, refused)
 	}
 }

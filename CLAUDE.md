@@ -3,9 +3,10 @@
 A Go package, `uuids`, that reads, writes and inspects a UUID: RFC 9562's one text, its variant, its
 version and its time. It makes no UUID.
 
-`parse.go` holds the read of the text and of octets, `errors.go` the refusals, `inspect.go` the
-variant, the version and the time, and `parser.go` the options and the parser. It has no
-dependency but ltr8-unicode-units, for the count of code points in a refusal's message: a UUID is
+`parse.go` holds the scan of the text, of a `string` and of a `[]byte` alike, and the read of
+octets, `format.go` the options, the format with its reads and writes, and the caller's refusals,
+`errors.go` the library's refusals, and `inspect.go` the variant, the version and the time. It has
+no dependency but ltr8-unicode-units, for the count of code points in a refusal's message: a UUID is
 the standard library's `uuid.UUID`, which came with Go 1.27, and the package never delegates a read
 of text to the standard library's `uuid.Parse`, which reads more than RFC 9562's text.
 
@@ -28,8 +29,8 @@ Five rules are the project's:
   another port answers. What the hub does not answer is asked there.
 - **The value's type is the language's, where it has one**: `uuid.UUID`. The package defines no
   type for a UUID. It reads the text itself and adds what the type lacks as functions over it.
-- **A read refuses with a typed error** that carries a stable reason and an index, or the option
-  broken. They are the contract between ports; the message is this port's own.
+- **A read and a write refuse with a typed error** that carries a stable reason and an index, or
+  the option broken. They are the contract between ports; the message is this port's own.
 - **A change starts from an issue at the hub**, which a commit and a pull request name as
   `Refs ltr8-io/ltr8-uuid#N` and never close: an issue that names ports is closed at the hub, when
   its fix is released in every port it names. No issue is opened here, and no pull request is
@@ -103,7 +104,9 @@ The standards' `docs/port-setup.md`, Go, Release, lists the rest.
 
 ## Conventions
 
-- Go 1.27.0 and one dependency, `ltr8.io/unicode-units` 1.0.1, for the tests too. No `unsafe`.
+- Go 1.27.0 and one dependency, `ltr8.io/unicode-units` 1.0.1, for the tests too. No `unsafe` and
+  no `syscall`, but in `guard_test.go`, which holds a refusal to the very string it is handed and a
+  read to the bytes it may read (`TestNoDependency`).
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
   "no longer". An edit deletes the comments it makes untrue. A doc comment of the public surface is
   the one place a comment says what.
@@ -139,7 +142,8 @@ Each is easy to break silently; the test that holds it is named.
   changes no reason or index, and a refusal over a long text costs one allocation, and a count of
   its code points by ltr8-unicode-units
   (`TestTheScanReadsNoMoreThan36Bytes`, `TestNothingPastThe36thByteChangesAnAnswer`,
-  `TestARefusalOverALongTextAllocatesOnce`).
+  `TestARefusalOverALongTextAllocatesOnce`). A check, a quiet read and a caller's refusal count
+  nothing, which memory that faults past the 36th byte holds (`TestNoReadLooksPast36Bytes`).
 - **The read is held to a second reading**, apart from the library: regular expressions of the
   form's prefixes, and the fields read from the digits of the text in `math/big`. Random texts and
   options, the edges of each field, and `FuzzParse` ask both
@@ -149,7 +153,9 @@ Each is easy to break silently; the test that holds it is named.
   nothing of the input**: a field is a reason, an index, a count or an option, and an error and its
   message are safe to log (`TestErrorsHoldNoText`). A text's length in a message is in code points,
   each ill-formed subpart one (`TestMessages`).
-- **No read of a text allocates but the error of a refusal** (`TestNoReadAllocatesWhereItNeedNot`).
+- **No read or write allocates but the error of a refusal**, the string a read of octets answers,
+  and the text a caller's refusal of a write of a value is handed; a check and a quiet read make
+  nothing (`TestNoReadAllocatesWhereItNeedNot`).
 - **The variant is the leading bits of the ninth octet**, the Nil UUID's first (`TestVariants`).
 - **The version is answered in the IETF variant alone**, as the field holds it, 0 and 9 to 15
   among them (`TestTheVersionIsOfTheIETFVariantAlone`).
@@ -162,16 +168,40 @@ Each is easy to break silently; the test that holds it is named.
   either is found: lower case, and the octets as unsigned numbers (`TestTheHostsOwnAnswers`).
 - **Octets of any number but 16 are refused**, and none is dropped (`TestOctetsOfAnotherNumber`).
 - **An option that is `nil` is not set, and one that is empty is refused.** A variant that is none
-  of the four, a version outside 0 to 15, and versions beside variants without `IETF` are refused
-  (`TestOptions`, which compares each message whole, and `TestAVersionOfAnotherWidth`). The parser
-  beside an error is the zero one, which admits every UUID, so the error is never to be ignored
-  (`TestOptions`). A list is a set (`TestAListIsASet`), of any length with repeats (`TestOptions`).
-  Each option admits what it lists, alone (`TestEachOptionOnItsOwn`), and the variants are judged
-  first (`TestWhichOptionRefuses`).
-- **A parser keeps none of the caller's slices, and changes none** (`TestAParserKeepsNoSlice`).
+of the four, a version outside 0 to 15, and versions beside variants without `IETF` are refused
+(`TestOptions`, which compares each message whole, and `TestAVersionOfAnotherWidth`). The format
+beside an error is nil (`TestOptions`). A list is a set (`TestAListIsASet`), of any length with
+repeats (`TestOptions`). Each option admits what it lists, alone (`TestEachOptionOnItsOwn`), and the
+variants are judged first (`TestWhichOptionRefuses`).
+- **A format keeps none of the caller's slices, and changes none** (`TestAFormatKeepsNoSlice`). Its
+  accessors answer the sets that hold in it, in a slice of their own, and a format made again of
+  them reads and writes as it does (`TestTheAccessors`).
+- **Every form of a read answers as `Parse` does**: of a range and of octets inside a larger text,
+quietly, by a value function and as the text given, and `AppendString` and every check with it, over
+the suite, the random texts and options, and `FuzzParse` (`checkForms`, of
+`TestRandomTextsAgainstASecondReading`, `TestRandomOptionsAgainstASecondReading` and `FuzzParse`,
+and `TestHub`).
+- **The write rule**: what a format writes, in lower case, its read reads back as the same UUID,
+  and what its read refuses of the text it would write the write refuses alike
+  (`TestTheWriteRule`, `TestWritesUnderOptionsAgainstASecondReading`, `TestHub`). A refused write
+  answers `dst` as it was and writes nothing past its length, and one that succeeds changes
+  nothing below it (`TestAWriteLeavesWhatDstHeld`).
+- **A caller's refusal is handed what its interface says**, the very string of a read of a string
+  and a copy of the octets to the range's end, the variant and the version bits of the UUID, and
+  is called only where a read or a write refuses (`TestACallersRefusalIsHandedWhatItSays`,
+  `TestARefusalIsHandedTheVeryText`). One that answers nil panics
+  (`TestARefusalThatAnswersNilPanics`), and a typed nil one is called as given
+  (`TestATypedNilRefusalIsCalled`).
+- **A read of octets keeps no reference to them** (`TestAReadOfOctetsKeepsNoReference`).
+- **A range out of the text panics**, against the length of octets and not their capacity
+  (`TestARangeOutOfTheTextPanics`), and so do a nil value function
+  (`TestANilValueFunctionPanics`) and the zero `Format` (`TestTheZeroFormatPanics`).
+- **A format is safe for any number of goroutines** (`TestAFormatIsSafeForConcurrentUse`, under
+  `go test -race`).
+- **A field's type binds to one read and one write by signature** (`tie/tie_test.go`).
 - **A UUID and any one byte is refused for its length**
   (`TestAnyByteAfterAUUIDIsRefusedForTheLength`).
-- **The zero `Parser` admits every UUID, and a `Parser` cannot be compared with `==`**
+- **`Standard` admits every UUID, and a `Format` cannot be compared with `==`**
   (`TestZeroValues`, `TestWhatCannotBeCompared`).
 - **The public surface is what `docs/surface.md` lists, and each name is documented**
   (`TestThePublicSurface`), by kind as well: the types are their own, an error is a pointer's, and

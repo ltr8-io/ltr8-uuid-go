@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +22,7 @@ const sample = "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
 
 func refusal(t *testing.T, text string) *uuids.SyntaxError {
 	t.Helper()
-	_, err := uuids.Parse(text)
+	_, err := uuids.Standard.Parse(text)
 	syntax, ok := errors.AsType[*uuids.SyntaxError](err)
 	if !ok {
 		t.Fatalf("%q: got %v, want a refusal of its text", text, err)
@@ -54,7 +55,7 @@ func TestOtherFormsAreRefused(t *testing.T) {
 		if got := refusal(t, tc.text); got.Reason != tc.reason || got.Index != tc.index {
 			t.Errorf("%s: %s at %d, want %s at %d", tc.name, got.Reason, got.Index, tc.reason, tc.index)
 		}
-		if uuids.Valid(tc.text) {
+		if uuids.Standard.Valid(tc.text) {
 			t.Errorf("%s: Valid", tc.name)
 		}
 	}
@@ -67,7 +68,7 @@ func TestTheHostReadsWhatThisRefuses(t *testing.T) {
 		if _, err := uuid.Parse(text); err != nil {
 			t.Errorf("uuid.Parse refuses %q: %v", text, err)
 		}
-		if uuids.Valid(text) {
+		if uuids.Standard.Valid(text) {
 			t.Errorf("%q is read", text)
 		}
 	}
@@ -134,7 +135,7 @@ func TestAnyByteAfterAUUIDIsRefusedForTheLength(t *testing.T) {
 		if got := refusal(t, text); got.Reason != uuids.ReasonLength || got.Index != 36 {
 			t.Errorf("a UUID and the byte %#02x: %v", b, got)
 		}
-		if uuids.Valid(text) {
+		if uuids.Standard.Valid(text) {
 			t.Errorf("a UUID and the byte %#02x is valid", b)
 		}
 	}
@@ -154,8 +155,8 @@ func TestNothingPastThe36thByteChangesAnAnswer(t *testing.T) {
 			if len(head) < 37 && text != head {
 				continue
 			}
-			_, a := uuids.Parse(head)
-			_, b := uuids.Parse(text)
+			_, a := uuids.Standard.Parse(head)
+			_, b := uuids.Standard.Parse(text)
 			// The reason and the index are the answer; a long text's count is of the whole of it.
 			if (a == nil) != (b == nil) ||
 				a != nil && !sameAnswer(a.(*uuids.SyntaxError), b.(*uuids.SyntaxError)) {
@@ -170,15 +171,21 @@ func TestNothingPastThe36thByteChangesAnAnswer(t *testing.T) {
 func TestARefusalOverALongTextAllocatesOnce(t *testing.T) {
 	long := strings.Repeat("x", 1<<20)
 	uuidAndLong := sample + long
-	parser, err := uuids.NewParser(uuids.ParserOptions{Variants: []uuids.Variant{uuids.VariantNCSCompatible}})
+	format, err := uuids.NewFormat(uuids.Options{Variants: []uuids.Variant{uuids.VariantNCSCompatible}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	octets := []byte(uuidAndLong)
 	for name, f := range map[string]func(){
-		"a long text of x":             func() { _, _ = uuids.Parse(long) },
-		"a UUID and a long text":       func() { _, _ = uuids.Parse(uuidAndLong) },
-		"Parser.Parse of a long text":  func() { _, _ = parser.Parse(uuidAndLong) },
-		"Parser.Parse of a constraint": func() { _, _ = parser.Parse(sample) },
+		"a long text of x":              func() { _, _ = uuids.Standard.Parse(long) },
+		"a UUID and a long text":        func() { _, _ = uuids.Standard.Parse(uuidAndLong) },
+		"the octets of a long text":     func() { _, _ = uuids.Standard.ParseBytes(octets, 0, len(octets)) },
+		"a range of a long text":        func() { _, _ = uuids.Standard.ParseRange(uuidAndLong, 0, 1<<19) },
+		"the text of a long text":       func() { _, _ = uuids.Standard.ParseString(uuidAndLong) },
+		"AppendString of a long text":   func() { _, _ = uuids.Standard.AppendString(nil, uuidAndLong) },
+		"Format.Parse of a long text":   func() { _, _ = format.Parse(uuidAndLong) },
+		"Format.Parse of a constraint":  func() { _, _ = format.Parse(sample) },
+		"Format.Append of a constraint": func() { _, _ = format.Append(nil, uuid.MustParse(sample)) },
 	} {
 		if n := testing.AllocsPerRun(20, f); n != 1 {
 			t.Errorf("%s allocates %v times, want 1", name, n)
@@ -186,29 +193,76 @@ func TestARefusalOverALongTextAllocatesOnce(t *testing.T) {
 	}
 }
 
+// What allocates is the error of a refusal, the string a read of octets answers, and the text a
+// caller's refusal of a write is handed; nothing else, a check and a quiet read least of all, of a
+// text read and of one refused.
 func TestNoReadAllocatesWhereItNeedNot(t *testing.T) {
 	id := uuid.MustParse(sample)
-	parser, err := uuids.NewParser(uuids.ParserOptions{Variants: []uuids.Variant{uuids.VariantIETF}})
+	format, err := uuids.NewFormat(uuids.Options{Variants: []uuids.Variant{uuids.VariantIETF}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, f := range map[string]func(){
-		"Parse":              func() { _, _ = uuids.Parse(sample) },
-		"Valid":              func() { uuids.Valid(sample) },
-		"Valid of a refusal": func() { uuids.Valid(sample + "0") },
-		"Parser.Parse":       func() { _, _ = parser.Parse(sample) },
-		"Parser.Valid":       func() { parser.Valid(sample) },
-		"Parser.Valid of a UUID the options refuse": func() { parser.Valid("00000000-0000-0000-0000-000000000000") },
-		"FromBytes":      func() { _, _ = uuids.FromBytes(id[:]) },
-		"VariantOf":      func() { uuids.VariantOf(id) },
-		"VersionOf":      func() { uuids.VersionOf(id) },
-		"TimestampField": func() { uuids.TimestampField(id) },
-		"TimeOf":         func() { uuids.TimeOf(id) },
+	held, err := uuids.NewFormat(uuids.Options{Versions: []int{4}, ReadRefusal: heldRead{}, WriteRefusal: heldWrite{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	octets := []byte(sample + "0")
+	nilUUID := "00000000-0000-0000-0000-000000000000"
+	most, least := halvesOf(id)
+	dst := make([]byte, 0, 64)
+	value := func(most, least uint64) uint64 { return most ^ least }
+	for name, tc := range map[string]struct {
+		f    func()
+		want float64
+	}{
+		"Parse":                       {func() { _, _ = uuids.Standard.Parse(sample) }, 0},
+		"ParseRange":                  {func() { _, _ = uuids.Standard.ParseRange(sample+"0", 0, 36) }, 0},
+		"ParseBytes":                  {func() { _, _ = uuids.Standard.ParseBytes(octets, 0, 36) }, 0},
+		"ParseString":                 {func() { _, _ = uuids.Standard.ParseString(sample) }, 0},
+		"ParseStringRange":            {func() { _, _ = uuids.Standard.ParseStringRange(sample+"0", 0, 36) }, 0},
+		"ParseStringBytes":            {func() { _, _ = uuids.Standard.ParseStringBytes(octets, 0, 36) }, 1},
+		"ParseValueBytes":             {func() { _, _ = uuids.ParseValueBytes(uuids.Standard, octets, 0, 36, value) }, 0},
+		"Valid":                       {func() { uuids.Standard.Valid(sample) }, 0},
+		"Valid of a refusal":          {func() { uuids.Standard.Valid(sample + "0") }, 0},
+		"ValidBytes of a refusal":     {func() { uuids.Standard.ValidBytes(octets, 0, 37) }, 0},
+		"TryParse of a refusal":       {func() { _, _ = uuids.Standard.TryParse(sample + "0") }, 0},
+		"TryParseBytes of a refusal":  {func() { _, _ = uuids.Standard.TryParseBytes(octets, 0, 37) }, 0},
+		"TryParseString of a refusal": {func() { _, _ = uuids.Standard.TryParseString(sample[1:]) }, 0},
+		"TryParseValue of a refusal":  {func() { _, _ = uuids.TryParseValue(uuids.Standard, "x", value) }, 0},
+		"Format.Parse":                {func() { _, _ = format.Parse(sample) }, 0},
+		"Format.Valid":                {func() { format.Valid(sample) }, 0},
+		"Format.Valid of a UUID the options refuse":    {func() { format.Valid(nilUUID) }, 0},
+		"Format.TryParse of a UUID the options refuse": {func() { _, _ = format.TryParse(nilUUID) }, 0},
+		"Writable":                        {func() { format.Writable(uuid.Nil()) }, 0},
+		"WritableHalves":                  {func() { format.WritableHalves(0, 0) }, 0},
+		"WritableString":                  {func() { format.WritableString(nilUUID) }, 0},
+		"Append":                          {func() { _, _ = format.Append(dst, id) }, 0},
+		"AppendHalves":                    {func() { _, _ = format.AppendHalves(dst, most, least) }, 0},
+		"AppendString":                    {func() { _, _ = format.AppendString(dst, sample) }, 0},
+		"a held refusal of a read":        {func() { _, _ = held.Parse(sample + "0") }, 0},
+		"a held refusal of an option":     {func() { _, _ = held.Parse(sample) }, 0},
+		"a held refusal of octets":        {func() { _, _ = held.ParseBytes(octets, 0, 37) }, 1},
+		"a held refusal of AppendString":  {func() { _, _ = held.AppendString(dst, sample) }, 0},
+		"a held refusal of Append":        {func() { _, _ = held.Append(dst, id) }, 1},
+		"the library's refusal of Append": {func() { _, _ = format.Append(dst, uuid.Nil()) }, 1},
+		"FromBytes":                       {func() { _, _ = uuids.FromBytes(id[:]) }, 0},
+		"VariantOf":                       {func() { uuids.VariantOf(id) }, 0},
+		"VersionOf":                       {func() { uuids.VersionOf(id) }, 0},
+		"TimestampField":                  {func() { uuids.TimestampField(id) }, 0},
+		"TimeOf":                          {func() { uuids.TimeOf(id) }, 0},
 	} {
-		if n := testing.AllocsPerRun(100, f); n != 0 {
-			t.Errorf("%s allocates %v times", name, n)
+		if n := testing.AllocsPerRun(100, tc.f); n != tc.want {
+			t.Errorf("%s allocates %v times, want %v", name, n, tc.want)
 		}
 	}
+}
+
+// heldRead is a caller's refusal of a read that answers an error it holds, and keeps nothing.
+type heldRead struct{}
+
+func (heldRead) Syntax(string, int, int, *uuids.Format, uuids.Reason, int) error { return errRecorded }
+func (heldRead) Constraint(string, int, int, *uuids.Format, uuids.Constraint, uuids.Variant, int) error {
+	return errRecorded
 }
 
 // An error holds nothing of the text or of the UUID read from it, and its message quotes none, so
@@ -216,21 +270,21 @@ func TestNoReadAllocatesWhereItNeedNot(t *testing.T) {
 func TestErrorsHoldNoText(t *testing.T) {
 	secret := "secret-1234-" + strings.Repeat("s", 40)
 	for _, text := range []string{secret, "{" + secret + "}", strings.ReplaceAll(sample, "-", "") + secret, secret[:5]} {
-		_, err := uuids.Parse(text)
+		_, err := uuids.Standard.Parse(text)
 		if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "{") {
 			t.Errorf("%q: %v", text, err)
 		}
 	}
 	for _, typ := range []reflect.Type{reflect.TypeFor[uuids.SyntaxError](), reflect.TypeFor[uuids.ConstraintError]()} {
 		for i := range typ.NumField() {
-			if kind := typ.Field(i).Type.Kind(); kind != reflect.String && kind != reflect.Int {
+			if kind := typ.Field(i).Type.Kind(); kind != reflect.String && kind != reflect.Int && kind != reflect.Bool {
 				t.Errorf("%v.%s is a %v: it may hold the text", typ, typ.Field(i).Name, kind)
 			}
 		}
 	}
 	// The length is stated by the message alone: no exported field holds it.
-	if typ := reflect.TypeFor[uuids.SyntaxError](); typ.NumField() != 3 || typ.Field(2).Name != "length" ||
-		typ.Field(2).IsExported() {
+	if typ := reflect.TypeFor[uuids.SyntaxError](); typ.NumField() != 4 || typ.Field(2).Name != "length" ||
+		typ.Field(2).IsExported() || typ.Field(3).Name != "counted" || typ.Field(3).IsExported() {
 		t.Errorf("a SyntaxError has %d fields, the last %s", typ.NumField(), typ.Field(typ.NumField()-1).Name)
 	}
 	if typ := reflect.TypeFor[uuids.ConstraintError](); typ.NumField() != 1 {
@@ -238,17 +292,19 @@ func TestErrorsHoldNoText(t *testing.T) {
 	}
 	// A refusal for the length states the text's code points, and a refusal for a digit or a hyphen
 	// states none.
-	_, err := uuids.Parse(sample + strings.Repeat("secret", 100))
+	_, err := uuids.Standard.Parse(sample + strings.Repeat("secret", 100))
 	if want := "uuids: text of 636 code points continues past its 36th character, at index 36"; err.Error() != want {
 		t.Errorf("got %q, want %q", err, want)
 	}
 	for _, text := range []string{"{" + sample, sample[:8] + "x" + sample[9:] + strings.Repeat("0", 100)} {
-		_, err := uuids.Parse(text)
+		_, err := uuids.Standard.Parse(text)
 		if strings.Contains(err.Error(), "code points") {
 			t.Errorf("a refusal of a character states a length: %v", err)
 		}
 	}
 }
+
+var atIndex = regexp.MustCompile(`at index [0-9]+`)
 
 // Every message is compared whole, for each reason and each constraint, over texts that end at 0,
 // 13 and 35 and over a character beyond ASCII in a digit's place and in a hyphen's. None quotes any
@@ -287,14 +343,28 @@ func TestMessages(t *testing.T) {
 		{sample[:35] + "\U0001F600", at(digit, 35)},
 		{sample[:23] + "\xff" + sample[24:], at(separator, 23)},
 	} {
-		_, err := uuids.Parse(tc.text)
+		_, err := uuids.Standard.Parse(tc.text)
 		if got := err.Error(); got != tc.want {
 			t.Errorf("%q: %q, want %q", tc.text, got, tc.want)
 		}
-		// The same text within a larger one, as a slice that starts past 0.
-		larger := "ab" + tc.text + "cd"
-		if _, err := uuids.Parse(larger[2 : 2+len(tc.text)]); err == nil || err.Error() != tc.want {
-			t.Errorf("a slice of %q: %v", larger, err)
+		// The same text within a larger one, as a range that starts past 0: the index moves with
+		// it, and the count is of the range. The same of its octets, and of a write of the text.
+		larger := "\U0001F600b" + tc.text + "cd"
+		from := len("\U0001F600b")
+		ranged := atIndex.ReplaceAllStringFunc(tc.want, func(m string) string {
+			n, _ := strconv.Atoi(strings.TrimPrefix(m, "at index "))
+			return "at index " + strconv.Itoa(from+n)
+		})
+		for name, err := range map[string]error{
+			"ParseRange": second(uuids.Standard.ParseRange(larger, from, from+len(tc.text))),
+			"ParseBytes": second(uuids.Standard.ParseBytes([]byte(larger), from, from+len(tc.text))),
+		} {
+			if err == nil || err.Error() != ranged {
+				t.Errorf("%s of %q: %v, want %q", name, larger, err, ranged)
+			}
+		}
+		if _, err := uuids.Standard.AppendString(nil, tc.text); err == nil || err.Error() != tc.want {
+			t.Errorf("AppendString of %q: %v", tc.text, err)
 		}
 	}
 	for _, tc := range []struct {
@@ -313,16 +383,16 @@ func TestMessages(t *testing.T) {
 			t.Errorf("got %q, want %q", got, tc.want)
 		}
 	}
-	parser, err := uuids.NewParser(uuids.ParserOptions{Variants: []uuids.Variant{uuids.VariantNCSCompatible}})
+	format, err := uuids.NewFormat(uuids.Options{Variants: []uuids.Variant{uuids.VariantNCSCompatible}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = parser.Parse(sample)
+	_, err = format.Parse(sample)
 	if got := err.Error(); got != "uuids: the UUID is refused by Variants" {
 		t.Error(got)
 	}
-	parser, _ = uuids.NewParser(uuids.ParserOptions{Versions: []int{4}})
-	_, err = parser.Parse(sample)
+	format, _ = uuids.NewFormat(uuids.Options{Versions: []int{4}})
+	_, err = format.Parse(sample)
 	if got := err.Error(); got != "uuids: the UUID is refused by Versions" {
 		t.Error(got)
 	}
@@ -339,36 +409,36 @@ func TestEachOptionOnItsOwn(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name    string
-		options uuids.ParserOptions
+		options uuids.Options
 		admits  []string
 	}{
-		{"variants IETF", uuids.ParserOptions{Variants: []uuids.Variant{"IETF"}},
+		{"variants IETF", uuids.Options{Variants: []uuids.Variant{"IETF"}},
 			[]string{"ietf0", "ietf1", "ietf4", "ietf7", "ietf15"}},
-		{"variants NCS", uuids.ParserOptions{Variants: []uuids.Variant{"NCS_COMPATIBLE"}}, []string{"ncs"}},
-		{"variants MS and future", uuids.ParserOptions{Variants: []uuids.Variant{"MICROSOFT_COMPATIBLE", "RESERVED_FUTURE"}},
+		{"variants NCS", uuids.Options{Variants: []uuids.Variant{"NCS_COMPATIBLE"}}, []string{"ncs"}},
+		{"variants MS and future", uuids.Options{Variants: []uuids.Variant{"MICROSOFT_COMPATIBLE", "RESERVED_FUTURE"}},
 			[]string{"ms", "future"}},
-		{"variants NCS and MS", uuids.ParserOptions{Variants: []uuids.Variant{"NCS_COMPATIBLE", "MICROSOFT_COMPATIBLE"}},
+		{"variants NCS and MS", uuids.Options{Variants: []uuids.Variant{"NCS_COMPATIBLE", "MICROSOFT_COMPATIBLE"}},
 			[]string{"ncs", "ms"}},
-		{"versions 4", uuids.ParserOptions{Versions: []int{4}}, []string{"ietf4"}},
-		{"versions 7", uuids.ParserOptions{Versions: []int{7}}, []string{"ietf7"}},
-		{"versions 0 and 15", uuids.ParserOptions{Versions: []int{0, 15}}, []string{"ietf0", "ietf15"}},
-		{"versions 1, 4 and 7", uuids.ParserOptions{Versions: []int{7, 1, 4}}, []string{"ietf1", "ietf4", "ietf7"}},
+		{"versions 4", uuids.Options{Versions: []int{4}}, []string{"ietf4"}},
+		{"versions 7", uuids.Options{Versions: []int{7}}, []string{"ietf7"}},
+		{"versions 0 and 15", uuids.Options{Versions: []int{0, 15}}, []string{"ietf0", "ietf15"}},
+		{"versions 1, 4 and 7", uuids.Options{Versions: []int{7, 1, 4}}, []string{"ietf1", "ietf4", "ietf7"}},
 	} {
-		parser, err := uuids.NewParser(tc.options)
+		format, err := uuids.NewFormat(tc.options)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		for name, text := range texts {
-			_, err := parser.Parse(text)
-			if want := slices.Contains(tc.admits, name); (err == nil) != want || parser.Valid(text) != want {
+			_, err := format.Parse(text)
+			if want := slices.Contains(tc.admits, name); (err == nil) != want || format.Valid(text) != want {
 				t.Errorf("%s, %s: %v, want admitted: %v", tc.name, name, err, want)
 			}
 		}
 	}
 }
 
-// A range of a larger text is read as a slice of it. What stands before and after changes no
-// answer, and an index counts from the slice's start.
+// A range of a larger text is read as the text alone is. What stands before and after changes no
+// answer, and an index counts from the larger text's start, of a string and of its octets.
 func TestARangeOfALargerText(t *testing.T) {
 	for _, tc := range []struct {
 		text       string
@@ -382,15 +452,20 @@ func TestARangeOfALargerText(t *testing.T) {
 		for _, around := range [][2]string{{"", ""}, {"{", "}"}, {"id: ", ", next"}, {"\xff\xff", "é"}, {sample, sample}} {
 			larger := around[0] + tc.text + around[1]
 			from, to := len(around[0]), len(around[0])+len(tc.text)
-			_, err := uuids.Parse(larger[from:to])
-			if tc.wantReason == "" {
-				if err != nil {
-					t.Errorf("%q: %v", larger, err)
+			for name, err := range map[string]error{
+				"ParseRange": second(uuids.Standard.ParseRange(larger, from, to)),
+				"ParseBytes": second(uuids.Standard.ParseBytes([]byte(larger), from, to)),
+			} {
+				if tc.wantReason == "" {
+					if err != nil {
+						t.Errorf("%s of %q: %v", name, larger, err)
+					}
+					continue
 				}
-				continue
-			}
-			if got, ok := errors.AsType[*uuids.SyntaxError](err); !ok || got.Reason != tc.wantReason || got.Index != tc.wantIndex {
-				t.Errorf("%q: %v", larger, err)
+				if got, ok := errors.AsType[*uuids.SyntaxError](err); !ok || got.Reason != tc.wantReason ||
+					got.Index != from+tc.wantIndex {
+					t.Errorf("%s of %q: %v", name, larger, err)
+				}
 			}
 		}
 	}
@@ -625,7 +700,7 @@ func TestTheHostsOwnAnswers(t *testing.T) {
 	}
 	for _, id := range ids {
 		text := id.String()
-		if text != strings.ToLower(text) || len(text) != 36 || !uuids.Valid(text) {
+		if text != strings.ToLower(text) || len(text) != 36 || !uuids.Standard.Valid(text) {
 			t.Errorf("String gives %q", text)
 		}
 		if marshaled, err := id.MarshalText(); err != nil || string(marshaled) != text {
@@ -664,19 +739,25 @@ func TestTheHostsOwnAnswers(t *testing.T) {
 	}
 }
 
+// Standard admits every UUID, and so does a format made of no option. The zero errors say
+// something.
 func TestZeroValues(t *testing.T) {
-	var parser uuids.Parser
-	for _, text := range []string{sample, "00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"} {
-		if _, err := parser.Parse(text); err != nil || !parser.Valid(text) {
-			t.Errorf("the zero Parser refuses %q: %v", text, err)
+	made, err := uuids.NewFormat(uuids.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []*uuids.Format{uuids.Standard, made} {
+		for _, text := range []string{sample, "00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"} {
+			if _, err := f.Parse(text); err != nil || !f.Valid(text) {
+				t.Errorf("a format of no option refuses %q: %v", text, err)
+			}
+		}
+		if _, err := f.Parse(sample[1:]); err == nil || f.Valid(sample[1:]) {
+			t.Error("a format of no option reads what is no UUID's")
 		}
 	}
-	if _, err := parser.Parse(sample[1:]); err == nil || parser.Valid(sample[1:]) {
-		t.Error("the zero Parser reads what is no UUID's")
-	}
-	made, err := uuids.NewParser(uuids.ParserOptions{})
-	if err != nil || !reflect.DeepEqual(made, parser) {
-		t.Errorf("a parser made of no option is not the zero one: %v", err)
+	if !reflect.DeepEqual(made, uuids.Standard) || made == uuids.Standard {
+		t.Error("a format made of no option is not Standard's equal, or is Standard itself")
 	}
 	for _, s := range []string{(&uuids.SyntaxError{}).Error(), (&uuids.ConstraintError{}).Error()} {
 		if s == "" {
@@ -685,9 +766,16 @@ func TestZeroValues(t *testing.T) {
 	}
 }
 
+// Two Formats cannot be compared with ==, which does not compile, and two *Format are equal where
+// they are one.
 func TestWhatCannotBeCompared(t *testing.T) {
-	if reflect.TypeFor[uuids.Parser]().Comparable() {
-		t.Error("a Parser can be compared")
+	if reflect.TypeFor[uuids.Format]().Comparable() {
+		t.Error("a Format can be compared")
+	}
+	a, _ := uuids.NewFormat(uuids.Options{Versions: []int{4}})
+	b, _ := uuids.NewFormat(uuids.Options{Versions: []int{4}})
+	if a == b {
+		t.Error("two formats made of the same options are one")
 	}
 }
 
@@ -699,8 +787,8 @@ func TestAVersionOfAnotherWidth(t *testing.T) {
 	}
 	var wide int64 = 1 << 32 // An int of 32 bits cannot hold it, so it is made at run time.
 	version := int(wide) + 4
-	if _, err := uuids.NewParser(uuids.ParserOptions{Versions: []int{version}}); err == nil {
-		t.Error("a version of 2^32 + 4 makes a parser")
+	if f, err := uuids.NewFormat(uuids.Options{Versions: []int{version}}); err == nil || f != nil {
+		t.Error("a version of 2^32 + 4 makes a format")
 	}
 }
 
@@ -720,38 +808,38 @@ func TestOptions(t *testing.T) {
 	repeated := slices.Repeat([]int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, 3)
 	for _, tc := range []struct {
 		name    string
-		options uuids.ParserOptions
-		refused string // The whole message, and "" where the options make a parser.
+		options uuids.Options
+		refused string // The whole message, and "" where the options make a format.
 	}{
-		{"no option", uuids.ParserOptions{}, ""},
-		{"nil lists", uuids.ParserOptions{Variants: nil, Versions: nil}, ""},
-		{"an empty list of variants", uuids.ParserOptions{Variants: []uuids.Variant{}}, emptyVariants},
-		{"an empty list of versions", uuids.ParserOptions{Versions: []int{}}, emptyVersions},
-		{"an empty list beside a full one", uuids.ParserOptions{Variants: ietf, Versions: []int{}}, emptyVersions},
-		{"an empty list of variants beside versions", uuids.ParserOptions{Variants: []uuids.Variant{}, Versions: []int{4}}, emptyVariants},
-		{"a variant named twice", uuids.ParserOptions{Variants: []uuids.Variant{uuids.VariantIETF, uuids.VariantIETF}}, ""},
-		{"a version named twice", uuids.ParserOptions{Versions: []int{4, 4, 4}}, ""},
-		{"versions named three times, more than 16 of them", uuids.ParserOptions{Versions: repeated}, ""},
-		{"one version named 40 times", uuids.ParserOptions{Versions: slices.Repeat([]int{4}, 40)}, ""},
-		{"every variant", uuids.ParserOptions{Variants: []uuids.Variant{"NCS_COMPATIBLE", "IETF", "MICROSOFT_COMPATIBLE", "RESERVED_FUTURE"}}, ""},
-		{"every version", uuids.ParserOptions{Versions: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}}, ""},
-		{"a variant in lower case", uuids.ParserOptions{Variants: []uuids.Variant{"ietf"}}, noVariant("ietf")},
-		{"a variant of no text", uuids.ParserOptions{Variants: []uuids.Variant{""}}, noVariant("")},
-		{"a variant with a space", uuids.ParserOptions{Variants: []uuids.Variant{"IETF "}}, noVariant("IETF ")},
-		{"a variant that is no variant among variants", uuids.ParserOptions{Variants: []uuids.Variant{"IETF", "RFC4122"}}, noVariant("RFC4122")},
-		{"a version below 0", uuids.ParserOptions{Versions: []int{-1}}, noVersion(-1)},
-		{"a version of 16", uuids.ParserOptions{Versions: []int{16}}, noVersion(16)},
-		{"a version of 16 among others", uuids.ParserOptions{Versions: []int{4, 16}}, noVersion(16)},
-		{"a version of 16 after more than 16", uuids.ParserOptions{Versions: append(slices.Clone(repeated), 16)}, noVersion(16)},
-		{"the greatest int", uuids.ParserOptions{Versions: []int{math.MaxInt}}, noVersion(math.MaxInt)},
-		{"the least int", uuids.ParserOptions{Versions: []int{math.MinInt}}, noVersion(math.MinInt)},
-		{"versions beside variants that lack IETF", uuids.ParserOptions{Variants: ncs, Versions: []int{4}}, noIETF},
-		{"version 0 beside variants that lack IETF", uuids.ParserOptions{Variants: []uuids.Variant{"MICROSOFT_COMPATIBLE", "RESERVED_FUTURE"}, Versions: []int{0}}, noIETF},
-		{"a version of 16 beside variants that lack IETF", uuids.ParserOptions{Variants: ncs, Versions: []int{16}}, noVersion(16)},
-		{"versions beside variants that have IETF", uuids.ParserOptions{Variants: []uuids.Variant{"NCS_COMPATIBLE", "IETF"}, Versions: []int{4}}, ""},
-		{"variants alone that lack IETF", uuids.ParserOptions{Variants: ncs}, ""},
+		{"no option", uuids.Options{}, ""},
+		{"nil lists", uuids.Options{Variants: nil, Versions: nil}, ""},
+		{"an empty list of variants", uuids.Options{Variants: []uuids.Variant{}}, emptyVariants},
+		{"an empty list of versions", uuids.Options{Versions: []int{}}, emptyVersions},
+		{"an empty list beside a full one", uuids.Options{Variants: ietf, Versions: []int{}}, emptyVersions},
+		{"an empty list of variants beside versions", uuids.Options{Variants: []uuids.Variant{}, Versions: []int{4}}, emptyVariants},
+		{"a variant named twice", uuids.Options{Variants: []uuids.Variant{uuids.VariantIETF, uuids.VariantIETF}}, ""},
+		{"a version named twice", uuids.Options{Versions: []int{4, 4, 4}}, ""},
+		{"versions named three times, more than 16 of them", uuids.Options{Versions: repeated}, ""},
+		{"one version named 40 times", uuids.Options{Versions: slices.Repeat([]int{4}, 40)}, ""},
+		{"every variant", uuids.Options{Variants: []uuids.Variant{"NCS_COMPATIBLE", "IETF", "MICROSOFT_COMPATIBLE", "RESERVED_FUTURE"}}, ""},
+		{"every version", uuids.Options{Versions: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}}, ""},
+		{"a variant in lower case", uuids.Options{Variants: []uuids.Variant{"ietf"}}, noVariant("ietf")},
+		{"a variant of no text", uuids.Options{Variants: []uuids.Variant{""}}, noVariant("")},
+		{"a variant with a space", uuids.Options{Variants: []uuids.Variant{"IETF "}}, noVariant("IETF ")},
+		{"a variant that is no variant among variants", uuids.Options{Variants: []uuids.Variant{"IETF", "RFC4122"}}, noVariant("RFC4122")},
+		{"a version below 0", uuids.Options{Versions: []int{-1}}, noVersion(-1)},
+		{"a version of 16", uuids.Options{Versions: []int{16}}, noVersion(16)},
+		{"a version of 16 among others", uuids.Options{Versions: []int{4, 16}}, noVersion(16)},
+		{"a version of 16 after more than 16", uuids.Options{Versions: append(slices.Clone(repeated), 16)}, noVersion(16)},
+		{"the greatest int", uuids.Options{Versions: []int{math.MaxInt}}, noVersion(math.MaxInt)},
+		{"the least int", uuids.Options{Versions: []int{math.MinInt}}, noVersion(math.MinInt)},
+		{"versions beside variants that lack IETF", uuids.Options{Variants: ncs, Versions: []int{4}}, noIETF},
+		{"version 0 beside variants that lack IETF", uuids.Options{Variants: []uuids.Variant{"MICROSOFT_COMPATIBLE", "RESERVED_FUTURE"}, Versions: []int{0}}, noIETF},
+		{"a version of 16 beside variants that lack IETF", uuids.Options{Variants: ncs, Versions: []int{16}}, noVersion(16)},
+		{"versions beside variants that have IETF", uuids.Options{Variants: []uuids.Variant{"NCS_COMPATIBLE", "IETF"}, Versions: []int{4}}, ""},
+		{"variants alone that lack IETF", uuids.Options{Variants: ncs}, ""},
 	} {
-		parser, err := uuids.NewParser(tc.options)
+		format, err := uuids.NewFormat(tc.options)
 		if tc.refused == "" {
 			if err != nil {
 				t.Errorf("%s: %v", tc.name, err)
@@ -768,33 +856,26 @@ func TestOptions(t *testing.T) {
 		if _, isConstraint := errors.AsType[*uuids.ConstraintError](err); isConstraint {
 			t.Errorf("%s: options are refused with the error of a UUID", tc.name)
 		}
-		// The parser beside the error is the zero one, which admits every UUID, and no half-built
-		// one.
-		if !reflect.DeepEqual(parser, uuids.Parser{}) {
-			t.Errorf("%s: the parser beside the error is %+v", tc.name, parser)
-		}
-		for _, text := range []string{sample, "00000000-0000-0000-0000-000000000000",
-			"ffffffff-ffff-ffff-ffff-ffffffffffff", "017f22e2-79b0-7cc3-98c4-dc0c0c07398f"} {
-			if _, err := parser.Parse(text); err != nil || !parser.Valid(text) {
-				t.Errorf("%s: the parser beside the error refuses %s: %v", tc.name, text, err)
-			}
+		// No format stands beside the error, so that a caller who ignores it has none to read with.
+		if format != nil {
+			t.Errorf("%s: a format beside the error, %+v", tc.name, format)
 		}
 	}
 }
 
 // A list is a set: a thing named twice admits what it would named once, in any order.
 func TestAListIsASet(t *testing.T) {
-	once, err := uuids.NewParser(uuids.ParserOptions{Variants: []uuids.Variant{"IETF", "NCS_COMPATIBLE"}, Versions: []int{7, 4}})
+	once, err := uuids.NewFormat(uuids.Options{Variants: []uuids.Variant{"IETF", "NCS_COMPATIBLE"}, Versions: []int{7, 4}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	twice, err := uuids.NewParser(uuids.ParserOptions{
+	twice, err := uuids.NewFormat(uuids.Options{
 		Variants: []uuids.Variant{"NCS_COMPATIBLE", "IETF", "IETF", "NCS_COMPATIBLE"}, Versions: []int{4, 4, 7, 7, 4}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(once, twice) {
-		t.Error("a list that names a thing twice makes another parser")
+		t.Error("a list that names a thing twice makes another format")
 	}
 	for _, text := range []string{
 		"919108f7-52d1-4320-9bac-f847db4148a8", "017f22e2-79b0-7cc3-98c4-dc0c0c07398f",
@@ -812,7 +893,7 @@ func TestAListIsASet(t *testing.T) {
 // The options judge the variants first, and then the versions, which no UUID of another variant
 // than the IETF's has.
 func TestWhichOptionRefuses(t *testing.T) {
-	parser, err := uuids.NewParser(uuids.ParserOptions{
+	format, err := uuids.NewFormat(uuids.Options{
 		Variants: []uuids.Variant{"IETF", "NCS_COMPATIBLE"}, Versions: []int{4}})
 	if err != nil {
 		t.Fatal(err)
@@ -827,7 +908,7 @@ func TestWhichOptionRefuses(t *testing.T) {
 		{"00000000-0000-4000-c000-000000000000", uuids.ConstraintVariants},
 		{"ffffffff-ffff-4fff-ffff-ffffffffffff", uuids.ConstraintVariants},
 	} {
-		id, err := parser.Parse(tc.text)
+		id, err := format.Parse(tc.text)
 		constraint, isConstraint := errors.AsType[*uuids.ConstraintError](err)
 		switch {
 		case tc.want == "" && err != nil:
@@ -839,18 +920,18 @@ func TestWhichOptionRefuses(t *testing.T) {
 		}
 	}
 	// A text that is no UUID's is refused for that, before an option is judged.
-	if _, err := parser.Parse("00000000-0000-0000-0000-00000000000"); !errors.As(err, new(*uuids.SyntaxError)) {
+	if _, err := format.Parse("00000000-0000-0000-0000-00000000000"); !errors.As(err, new(*uuids.SyntaxError)) {
 		t.Errorf("got %v", err)
 	}
 }
 
-// A parser holds none of the caller's slices, so what the caller does to them afterwards changes
+// A format holds none of the caller's slices, so what the caller does to them afterwards changes
 // nothing, and none of the caller's lists is changed by the making, sorted least of all.
-func TestAParserKeepsNoSlice(t *testing.T) {
+func TestAFormatKeepsNoSlice(t *testing.T) {
 	variants := []uuids.Variant{uuids.VariantMicrosoftCompatible, uuids.VariantIETF, uuids.VariantNCSCompatible}
 	versions := []int{7, 4, 7, 1}
 	wantVariants, wantVersions := slices.Clone(variants), slices.Clone(versions)
-	parser, err := uuids.NewParser(uuids.ParserOptions{Variants: variants, Versions: versions})
+	format, err := uuids.NewFormat(uuids.Options{Variants: variants, Versions: versions})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -863,18 +944,8 @@ func TestAParserKeepsNoSlice(t *testing.T) {
 		"c232ab00-9414-11ec-b3c8-9f6bdeced846": true, "00000000-0000-9000-8000-000000000000": false,
 		"00000000-0000-0000-0000-000000000000": false, "ffffffff-ffff-ffff-ffff-ffffffffffff": false,
 	} {
-		if parser.Valid(text) != want {
-			t.Errorf("%s: a change of the caller's lists changed the parser", text)
+		if format.Valid(text) != want {
+			t.Errorf("%s: a change of the caller's lists changed the format", text)
 		}
-	}
-}
-
-// A parser is a value that no goroutine changes, so copies and calls from several goroutines
-// agree.
-func TestAParserIsAValue(t *testing.T) {
-	parser, _ := uuids.NewParser(uuids.ParserOptions{Versions: []int{4}})
-	copied := parser
-	if copied.Valid("017f22e2-79b0-7cc3-98c4-dc0c0c07398f") || !copied.Valid("919108f7-52d1-4320-9bac-f847db4148a8") {
-		t.Error("a copy answers otherwise")
 	}
 }

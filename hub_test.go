@@ -1,6 +1,7 @@
 package uuids_test
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -234,8 +236,8 @@ func TestAMissingSuiteFails(t *testing.T) {
 	}
 }
 
-// ask asks the library one case through every read it has. It says whether the case lists a
-// version that an int of this platform cannot hold, which the type refuses.
+// ask asks the library one case through every read and write it has. It says whether the case
+// lists a version that an int of this platform cannot hold, which the type refuses.
 func ask(c suiteCase) (unholdable bool, err error) {
 	if c.value != nil {
 		return false, askWrite(c)
@@ -248,57 +250,252 @@ func ask(c suiteCase) (unholdable bool, err error) {
 		if unholdable {
 			return true, nil
 		}
-		if _, err := uuids.NewParser(options); err == nil {
-			return false, errors.New("the options make a parser, and the case refuses them")
+		if f, err := uuids.NewFormat(options); err == nil || f != nil {
+			return false, errors.New("the options make a format, and the case refuses them")
 		}
 		return false, nil
 	}
-	parser, err := uuids.NewParser(options)
+	format, err := uuids.NewFormat(options)
 	if err != nil {
 		return false, fmt.Errorf("the options are refused: %w", err)
 	}
-	type read struct {
-		by    string
-		id    uuid.UUID
-		err   error
-		valid bool
-		asked bool // Whether the read answers a boolean, and not an error.
+	formats := map[string]*uuids.Format{"the format of the options": format}
+	if len(c.options) == 0 {
+		formats["Standard"] = uuids.Standard
 	}
-	var reads []read
-	// The text alone, and the same bytes as a slice of a longer text, which is read as if it were
-	// all there is.
-	longer := "0" + c.text + "0"
-	slice := longer[1 : 1+len(c.text)]
-	for _, of := range []struct{ name, text string }{{"", c.text}, {" of a slice", slice}} {
-		add := func(by string, p uuids.Parser) {
-			id, err := p.Parse(of.text)
-			reads = append(reads, read{by + ".Parse" + of.name, id, err, false, false},
-				read{by + ".Valid" + of.name, id, nil, p.Valid(of.text), true})
-		}
-		if len(c.options) == 0 {
-			id, err := uuids.Parse(of.text)
-			reads = append(reads, read{"Parse" + of.name, id, err, false, false},
-				read{"Valid" + of.name, id, nil, uuids.Valid(of.text), true})
-			add("the zero Parser", uuids.Parser{})
-		}
-		add("the Parser", parser)
-	}
-
-	for _, r := range reads {
-		if r.asked {
-			if r.valid != (c.accepted != nil) {
-				return false, fmt.Errorf("%s answers %v", r.by, r.valid)
+	for by, f := range formats {
+		for _, r := range readsOf(by, f) {
+			id, err := r.parse(c.text)
+			if err := judge(c, r, id, err); err != nil {
+				return false, fmt.Errorf("%s: %w", r.by, err)
 			}
-			continue
+			if valid := r.valid(c.text); valid != (c.accepted != nil) {
+				return false, fmt.Errorf("%s: the check answers %v", r.by, valid)
+			}
 		}
-		if err := judge(c, r.id, r.err); err != nil {
-			return false, fmt.Errorf("%s: %w", r.by, err)
+		if err := askStrings(c, by, f); err != nil {
+			return false, err
+		}
+		if err := askWrites(c, by, f); err != nil {
+			return false, err
 		}
 	}
 	return false, nil
 }
 
-func optionsOf(c suiteCase) (options uuids.ParserOptions, unholdable bool, err error) {
+// A reader is one read of a format, of the text as the case states it or placed in a larger text,
+// whose index then counts from the larger text's start: shift is where the case's text begins, and
+// -1 for a quiet read, which answers no refusal.
+type reader struct {
+	by    string
+	shift int
+	parse func(string) (uuid.UUID, error)
+	valid func(string) bool
+}
+
+// pad is put before and after a case's text for the reads of a range: a character beyond the
+// Basic Multilingual Plane, one of two bytes, an octet that is no UTF-8 and a digit, so that an
+// index counted from the range and not from the whole text, or a read past the range's end, is
+// caught.
+const pad = "\U0001F600\u00e9\xff0"
+
+// errQuiet stands for the refusal of a quiet read, which answers no error of its own.
+var errQuiet = errors.New("a quiet read answers false")
+
+// ofHalves makes a UUID of its two halves, as a caller's value function does, apart from the
+// library.
+func ofHalves(most, least uint64) (id uuid.UUID) {
+	binary.BigEndian.PutUint64(id[:8], most)
+	binary.BigEndian.PutUint64(id[8:], least)
+	return id
+}
+
+// halvesOf answers the two halves of a UUID, apart from the library.
+func halvesOf(id uuid.UUID) (most, least uint64) {
+	return binary.BigEndian.Uint64(id[:8]), binary.BigEndian.Uint64(id[8:])
+}
+
+// readsOf are the reads of a format that answer a UUID, each of the case's text: of the whole text,
+// of a range of a larger text, and of a range of octets, each by its read, its quiet read and the
+// read by a value function, and each beside its check.
+func readsOf(by string, f *uuids.Format) []reader {
+	shift := len(pad)
+	ranged := func(text string) (string, int, int) { return pad + text + pad, shift, shift + len(text) }
+	quiet := func(id uuid.UUID, ok bool) (uuid.UUID, error) {
+		if !ok {
+			return id, errQuiet
+		}
+		return id, nil
+	}
+	validRange := func(text string) bool { return f.ValidRange(ranged(text)) }
+	validBytes := func(text string) bool {
+		whole, from, to := ranged(text)
+		return f.ValidBytes([]byte(whole), from, to)
+	}
+	return []reader{
+		{by + " Parse", 0, f.Parse, f.Valid},
+		{by + " ParseRange", shift, func(text string) (uuid.UUID, error) {
+			return f.ParseRange(ranged(text))
+		}, validRange},
+		{by + " ParseBytes", shift, func(text string) (uuid.UUID, error) {
+			whole, from, to := ranged(text)
+			return f.ParseBytes([]byte(whole), from, to)
+		}, validBytes},
+		{by + " TryParse", -1, func(text string) (uuid.UUID, error) {
+			return quiet(f.TryParse(text))
+		}, f.Valid},
+		{by + " TryParseRange", -1, func(text string) (uuid.UUID, error) {
+			return quiet(f.TryParseRange(ranged(text)))
+		}, validRange},
+		{by + " TryParseBytes", -1, func(text string) (uuid.UUID, error) {
+			whole, from, to := ranged(text)
+			return quiet(f.TryParseBytes([]byte(whole), from, to))
+		}, validBytes},
+		{by + " ParseValue", 0, func(text string) (uuid.UUID, error) {
+			return uuids.ParseValue(f, text, ofHalves)
+		}, f.Valid},
+		{by + " ParseValueRange", shift, func(text string) (uuid.UUID, error) {
+			whole, from, to := ranged(text)
+			return uuids.ParseValueRange(f, whole, from, to, ofHalves)
+		}, validRange},
+		{by + " ParseValueBytes", shift, func(text string) (uuid.UUID, error) {
+			whole, from, to := ranged(text)
+			return uuids.ParseValueBytes(f, []byte(whole), from, to, ofHalves)
+		}, validBytes},
+		{by + " TryParseValue", -1, func(text string) (uuid.UUID, error) {
+			return quiet(uuids.TryParseValue(f, text, ofHalves))
+		}, f.Valid},
+		{by + " TryParseValueRange", -1, func(text string) (uuid.UUID, error) {
+			whole, from, to := ranged(text)
+			return quiet(uuids.TryParseValueRange(f, whole, from, to, ofHalves))
+		}, validRange},
+		{by + " TryParseValueBytes", -1, func(text string) (uuid.UUID, error) {
+			whole, from, to := ranged(text)
+			return quiet(uuids.TryParseValueBytes(f, []byte(whole), from, to, ofHalves))
+		}, validBytes},
+	}
+}
+
+// askStrings asks the reads of a format that answer the text as given, and its write of a text,
+// which agree with its read of a UUID: the same text read, the same refusal.
+func askStrings(c suiteCase, by string, f *uuids.Format) error {
+	whole, from, to := pad+c.text+pad, len(pad), len(pad)+len(c.text)
+	_, wantErr := f.Parse(c.text)
+	type answer struct {
+		by    string
+		shift int
+		text  string
+		err   error
+	}
+	text, err := f.ParseString(c.text)
+	answers := []answer{{"ParseString", 0, text, err}}
+	text, err = f.ParseStringRange(whole, from, to)
+	answers = append(answers, answer{"ParseStringRange", from, text, err})
+	text, err = f.ParseStringBytes([]byte(whole), from, to)
+	answers = append(answers, answer{"ParseStringBytes", from, text, err})
+	written, err := f.AppendString([]byte("x"), c.text)
+	if err == nil && !strings.HasPrefix(string(written), "x") {
+		return fmt.Errorf("%s AppendString wrote over what was before", by)
+	}
+	if err == nil {
+		written = written[1:]
+	} else if string(written) != "x" {
+		return fmt.Errorf("%s AppendString refused, and wrote %q", by, written)
+	} else {
+		written = nil
+	}
+	answers = append(answers, answer{"AppendString", 0, string(written), err})
+	for _, a := range answers {
+		if (a.err == nil) != (wantErr == nil) {
+			return fmt.Errorf("%s %s: %v, and Parse %v", by, a.by, a.err, wantErr)
+		}
+		if a.err == nil {
+			if a.text != c.text {
+				return fmt.Errorf("%s %s answers %q, not the text", by, a.by, a.text)
+			}
+			continue
+		}
+		if a.text != "" {
+			return fmt.Errorf("%s %s answers %q beside a refusal", by, a.by, a.text)
+		}
+		got, ok := a.err.(*uuids.SyntaxError)
+		if refusal, isSyntax := wantErr.(*uuids.SyntaxError); isSyntax {
+			if !ok || got.Reason != refusal.Reason || got.Index != refusal.Index+a.shift {
+				return fmt.Errorf("%s %s: %v, and Parse %v", by, a.by, a.err, wantErr)
+			}
+		} else if !reflect.DeepEqual(a.err, wantErr) {
+			return fmt.Errorf("%s %s: %v, and Parse %v", by, a.by, a.err, wantErr)
+		}
+	}
+	for name, quiet := range map[string]func() (string, bool){
+		"TryParseString":      func() (string, bool) { return f.TryParseString(c.text) },
+		"TryParseStringRange": func() (string, bool) { return f.TryParseStringRange(whole, from, to) },
+		"TryParseStringBytes": func() (string, bool) { return f.TryParseStringBytes([]byte(whole), from, to) },
+	} {
+		if text, ok := quiet(); ok != (wantErr == nil) || ok && text != c.text {
+			return fmt.Errorf("%s %s answers %q, %v", by, name, text, ok)
+		}
+	}
+	if f.WritableString(c.text) != (wantErr == nil) {
+		return fmt.Errorf("%s WritableString answers %v", by, wantErr == nil)
+	}
+	return nil
+}
+
+// askWrites asks the writes of a UUID and of its halves of a case read. The value read is written
+// as the case's written, after what dst held, and read back by the same format as the same UUID.
+// The value of a text refused for an option is read again with no option, since both options judge
+// the value, and its write is refused for the same option, with dst as it was.
+func askWrites(c suiteCase, by string, f *uuids.Format) error {
+	var id uuid.UUID
+	switch {
+	case c.accepted != nil:
+		id, _ = f.Parse(c.text)
+	case c.constraint != "":
+		var err error
+		if id, err = uuids.Standard.Parse(c.text); err != nil {
+			return fmt.Errorf("%s: the text read again is refused: %w", by, err)
+		}
+	default:
+		return nil
+	}
+	most, least := halvesOf(id)
+	for name, write := range map[string]func([]byte) ([]byte, error){
+		"Append":       func(dst []byte) ([]byte, error) { return f.Append(dst, id) },
+		"AppendHalves": func(dst []byte) ([]byte, error) { return f.AppendHalves(dst, most, least) },
+	} {
+		dst := append(make([]byte, 0, 64), "x"...)
+		written, err := write(dst)
+		if c.constraint != "" {
+			refusal, ok := err.(*uuids.ConstraintError)
+			if !ok || !sameConstraint(refusal.Constraint, c.constraint) || string(written) != "x" ||
+				&written[0] != &dst[0] {
+				return fmt.Errorf("%s %s of the value read again: %q, %v, want a refusal by %s", by, name,
+					written, err, c.constraint)
+			}
+			continue
+		}
+		if err != nil || c.written == nil || string(written) != "x"+*c.written {
+			return fmt.Errorf("%s %s: %q, %v, want %v", by, name, written, err, c.written)
+		}
+		if back, err := f.Parse(string(written[1:])); err != nil || back != id {
+			return fmt.Errorf("%s %s: %q is read back as %v, %v", by, name, written[1:], back, err)
+		}
+	}
+	if f.Writable(id) != (c.constraint == "") || f.WritableHalves(most, least) != (c.constraint == "") {
+		return fmt.Errorf("%s: Writable answers %v, WritableHalves %v", by, f.Writable(id),
+			f.WritableHalves(most, least))
+	}
+	return nil
+}
+
+// sameConstraint says whether a constraint is the option that the suite names: the field's name,
+// in Go's case.
+func sameConstraint(got uuids.Constraint, want string) bool {
+	return want != "" && string(got) == strings.ToUpper(want[:1])+want[1:]
+}
+
+func optionsOf(c suiteCase) (options uuids.Options, unholdable bool, err error) {
 	if raw, ok := c.options["variants"]; ok {
 		var names []string
 		if err := json.Unmarshal(raw, &names); err != nil {
@@ -326,27 +523,30 @@ func optionsOf(c suiteCase) (options uuids.ParserOptions, unholdable bool, err e
 	return options, unholdable, nil
 }
 
-func judge(c suiteCase, id uuid.UUID, err error) error {
+// judge holds one read of a text to the case.
+func judge(c suiteCase, r reader, id uuid.UUID, err error) error {
 	var syntax *uuids.SyntaxError
 	var constraint *uuids.ConstraintError
 	isSyntax, isConstraint := errors.As(err, &syntax), errors.As(err, &constraint)
 	switch {
+	case r.shift < 0 && c.accepted == nil:
+		if err != errQuiet {
+			return fmt.Errorf("a quiet read of a text refused answers %v", err)
+		}
 	case c.reason != "":
 		if !isSyntax || isConstraint {
 			return fmt.Errorf("got %v, want a refusal for %s", err, c.reason)
 		}
-		if string(syntax.Reason) != c.reason || syntax.Index != c.index {
-			return fmt.Errorf("refused for %s at %d, want %s at %d", syntax.Reason, syntax.Index, c.reason, c.index)
+		if string(syntax.Reason) != c.reason || syntax.Index != c.index+r.shift {
+			return fmt.Errorf("refused for %s at %d, want %s at %d", syntax.Reason, syntax.Index, c.reason,
+				c.index+r.shift)
 		}
 	case c.constraint != "":
 		if !isConstraint || isSyntax {
 			return fmt.Errorf("got %v, want a refusal by %s", err, c.constraint)
 		}
-		if string(constraint.Constraint) != strings.ToUpper(c.constraint[:1])+c.constraint[1:] {
+		if !sameConstraint(constraint.Constraint, c.constraint) {
 			return fmt.Errorf("refused by %s, want %s", constraint.Constraint, c.constraint)
-		}
-		if id != (uuid.UUID{}) {
-			return errors.New("a UUID beside a refusal")
 		}
 	default:
 		if err != nil {
@@ -416,7 +616,9 @@ func judgeValue(c suiteCase, id uuid.UUID) error {
 	return nil
 }
 
-// askWrite asks a case that holds a value: the UUID made of its octets is written as the case says.
+// askWrite asks a case that holds a value: the UUID made of its octets is written as the case
+// says, by the host's String and by every write of the standard format, after what dst held, and
+// read back as the same UUID.
 func askWrite(c suiteCase) error {
 	members, err := object(c.value, []string{"octets"}, nil)
 	if err != nil {
@@ -437,6 +639,22 @@ func askWrite(c suiteCase) error {
 	if c.written == nil || id.String() != *c.written {
 		return fmt.Errorf("written %s, want %v", id, c.written)
 	}
+	f := uuids.Standard
+	most, least := halvesOf(id)
+	for name, written := range map[string]func() ([]byte, error){
+		"Append":       func() ([]byte, error) { return f.Append([]byte("x"), id) },
+		"AppendHalves": func() ([]byte, error) { return f.AppendHalves([]byte("x"), most, least) },
+	} {
+		if text, err := written(); err != nil || string(text) != "x"+*c.written {
+			return fmt.Errorf("%s: %q, %v, want %q", name, text, err, *c.written)
+		}
+	}
+	if !f.Writable(id) || !f.WritableHalves(most, least) {
+		return errors.New("Standard's Writable answers false")
+	}
+	if back, err := f.Parse(*c.written); err != nil || back != id {
+		return fmt.Errorf("%q is read back as %v, %v", *c.written, back, err)
+	}
 	return nil
 }
 
@@ -452,9 +670,14 @@ func TestBytesThatLookLikeALoneSurrogate(t *testing.T) {
 		{"f81d4fae-7dec-11d0-a765-00a0c91e6bf\xed\xa0\x80", uuids.ReasonDigit, 35},
 		{"f81d4fae\xed\xa0\x80" + "7dec-11d0-a765-00a0c91e6bf6", uuids.ReasonSeparator, 8},
 	} {
-		_, err := uuids.Parse(tc.text)
-		if refusal, ok := errors.AsType[*uuids.SyntaxError](err); !ok || refusal.Reason != tc.reason || refusal.Index != tc.index {
-			t.Errorf("%q: %v", tc.text, err)
+		for name, err := range map[string]error{
+			"Parse":      second(uuids.Standard.Parse(tc.text)),
+			"ParseBytes": second(uuids.Standard.ParseBytes([]byte(tc.text), 0, len(tc.text))),
+		} {
+			if refusal, ok := errors.AsType[*uuids.SyntaxError](err); !ok || refusal.Reason != tc.reason ||
+				refusal.Index != tc.index {
+				t.Errorf("%s of %q: %v", name, tc.text, err)
+			}
 		}
 	}
 }
@@ -526,12 +749,13 @@ func TestAPlantedWrongAnswerFailsTheReader(t *testing.T) {
 		{"an instant", "times.json", `"instant": "0"`, `"instant": "1"`},
 		{"a written", "digit-case.json", `"written": "`, `"written": "x`},
 		{"a written of a value", "writes.json", `"written": "0`, `"written": "1`},
+		{"a written under options", "options.json", `"written": "017f22e2`, `"written": "117f22e2`},
 		{"a verdict, accepted for refused", "grammar.json", `"refused": {"reason": "DIGIT", "index": 0}`,
 			`"accepted": {"octets": "00000000000000000000000000000000", "variant": "NCS_COMPATIBLE"}, "written": "00000000-0000-0000-0000-000000000000"`},
 		{"a constraint", "options.json", `"options": {"variants": ["IETF"], "versions": [4]}, "input": "017f22e2-79b0-7cc3-98c4-dc0c0c07398f", "refused": {"constraint": "versions"}`,
 			`"options": {"variants": ["IETF"], "versions": [4]}, "input": "017f22e2-79b0-7cc3-98c4-dc0c0c07398f", "refused": {"constraint": "variants"}`},
-		{"options that make a parser", "options.json", `"options": {"versions": [16]}`, `"options": {"versions": [15]}`},
-		{"an empty list that makes a parser", "options.json", `"options": {"variants": []}`, `"options": {"variants": ["IETF"]}`},
+		{"options that make a format", "options.json", `"options": {"versions": [16]}`, `"options": {"versions": [15]}`},
+		{"an empty list that makes a format", "options.json", `"options": {"variants": []}`, `"options": {"variants": ["IETF"]}`},
 		{"options that break nothing", "options.json", optionsCase, strings.Replace(optionsCase, `["IETF"]`, `["IETF", "NCS_COMPATIBLE"]`, 1)},
 	} {
 		t.Run("failure/"+tc.name, func(t *testing.T) {
@@ -596,3 +820,6 @@ type recorder struct{ failed *[]any }
 
 func (recorder) Helper()             {}
 func (r recorder) Fatal(args ...any) { *r.failed = append(*r.failed, args...) }
+
+// second answers the error of a call that answers a value and an error.
+func second[T any](_ T, err error) error { return err }
