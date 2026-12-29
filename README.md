@@ -356,7 +356,7 @@ code points a refusal states.
 ## Building
 
 ```sh
-./scripts/fetch-references.sh    # the conformance suite the tests read, from the hub
+./scripts/fetch-references.sh    # the hub's conformance suite and its tools, at the pinned commit
 test -z "$(gofmt -l .)"
 go mod tidy -diff
 go vet ./...

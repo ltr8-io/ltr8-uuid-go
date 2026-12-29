@@ -54,6 +54,8 @@ What it must change:
 No answer of a read changed: every text is read or refused as 1.0.0 read or refused it, for the
 same reason at the same index.
 
+The suite's pin moves to the hub's `main`, at version 3 of the case format, asked by `hubsuite/`.
+
 ## 1.0.0 - 2026-12-17
 
 The first release: RFC 9562's UUID for Go. It reads, writes and inspects a UUID, and makes none
