@@ -3,9 +3,9 @@
 `uuids` is a Go package that reads, writes and inspects a UUID, the Universally Unique Identifier of
 [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562): a value of 128 bits, written as 32 hexadecimal
 digits in five groups. It reads the one text of the RFC strictly, tells a caller why and where a
-text is refused, answers the variant, the version and the time of a UUID, and holds a parser to the
-variants and versions a caller lists. It makes no UUID: it has no clock, no source of randomness and
-no hash.
+text is refused, answers the variant, the version and the time of a UUID, and holds a format's reads
+and writes to the variants and versions a caller lists. It makes no UUID: it has no clock, no source
+of randomness and no hash.
 
 A UUID is the standard library's `uuid.UUID`, which came with Go 1.27. The package defines no type
 for one, and adds what that type lacks as functions over it. The packages are named apart, `uuid`
@@ -28,10 +28,14 @@ The package's name is `uuids`, and its import path ends in another, so the impor
 import uuids "ltr8.io/uuid"
 ```
 
+A **format** reads a text to a UUID and writes a UUID as text, under the options it was made of.
+It is immutable and safe for any number of goroutines. `uuids.Standard` is the format of no
+option, which reads and writes every UUID, and `uuids.NewFormat` makes one of other options.
+
 A read gives the standard library's UUID and an error. Beside an error the UUID is the zero value:
 
 ```go
-id, err := uuids.Parse("017F22E2-79B0-7CC3-98C4-DC0C0C07398F")
+id, err := uuids.Standard.Parse("017F22E2-79B0-7CC3-98C4-DC0C0C07398F")
 if err != nil {
 	panic(err)
 }
@@ -46,8 +50,57 @@ fmt.Println(when.UnixMilli())
 
 Its text is `id.String()` and its order `id.Compare(other)`, both the standard library's. The text
 is in lower case, where RFC 9562 section 4 allows either case. The order is by the 16 octets as
-unsigned numbers, the order of section 6.11. Its octets are
-`id[:]`, and `uuids.FromBytes` makes a UUID of them.
+unsigned numbers, the order of section 6.11. Its octets are `id[:]`, and `uuids.FromBytes` makes a
+UUID of them.
+
+### The reads
+
+Each read takes a whole `string`, a range of one, or a range of a `[]byte`:
+
+| Read | Of a `string` | Of a range | Of octets | Answers |
+|---|---|---|---|---|
+| the UUID | `Parse(text)` | `ParseRange(text, from, to)` | `ParseBytes(octets, from, to)` | a `uuid.UUID` and an error |
+| quietly | `TryParse` | `TryParseRange` | `TryParseBytes` | a `uuid.UUID` and `false` where the read refuses, and no error |
+| the text | `ParseString` | `ParseStringRange` | `ParseStringBytes` | the text as it was given, judged as `Parse` judges it |
+| the text quietly | `TryParseString` | `TryParseStringRange` | `TryParseStringBytes` | the same, and `false` |
+| a check | `Valid` | `ValidRange` | `ValidBytes` | whether the read takes the text |
+| a value of the caller's | `ParseValue(f, text, of)` | `ParseValueRange` | `ParseValueBytes` | what `of(most, least)` makes of the two halves, and an error; and a `TryParseValue` of each |
+
+A range is the bytes `text[from:to]`, judged where they are, and an index counts from the start of
+the text given, not from the range's. A range out of the text panics, as a slice expression does,
+and `ParseBytes` judges it against the length of the octets and not their capacity. A read of
+octets copies none of them to judge them: `ParseStringBytes` makes the one string it answers.
+
+```go
+line := "id=f81d4fae-7dec-11d0-a765-00a0c91e6bf6;"
+id, err := uuids.Standard.ParseRange(line, 3, 39)
+fmt.Println(id, err)
+_, err = uuids.Standard.ParseRange(line, 3, 40) // An index counts from the start of line.
+if refusal, ok := errors.AsType[*uuids.SyntaxError](err); ok {
+	fmt.Println(refusal.Reason, refusal.Index)
+}
+octets := []byte(line)
+id, err = uuids.Standard.ParseBytes(octets, 3, 39)
+fmt.Println(id, err)
+// Output:
+// f81d4fae-7dec-11d0-a765-00a0c91e6bf6 <nil>
+// LENGTH 39
+// f81d4fae-7dec-11d0-a765-00a0c91e6bf6 <nil>
+```
+
+A value function is called once, after the text and the options are judged, with the UUID's first
+64 bits and its last as `uint64`, and never for a text refused. A nil one panics.
+
+```go
+k, err := uuids.ParseValue(uuids.Standard, "017f22e2-79b0-7cc3-98c4-dc0c0c07398f",
+	func(most, least uint64) key { return key{most, least} })
+fmt.Printf("%#x %#x %v\n", k.high, k.low, err)
+dst, err := uuids.Standard.AppendHalves(nil, k.high, k.low)
+fmt.Printf("%s %v\n", dst, err)
+// Output:
+// 0x17f22e279b07cc3 0x98c4dc0c0c07398f <nil>
+// 017f22e2-79b0-7cc3-98c4-dc0c0c07398f <nil>
+```
 
 ### What it refuses
 
@@ -67,52 +120,72 @@ text given:
 A minor version may add a reason; a caller that matches every reason keeps a default arm.
 
 The characters are judged before the length, from the first. So `1-2-3-4-5` is refused for a digit
-at index 1, a text that starts with a brace for a digit at index 0, and every byte before an index
-is ASCII. A text of fewer than 36 characters is refused for its length at its end, and one of more
-at index 36. At most 36 bytes are read to judge a text. A text refused for its length is counted
-past them, in code points, by ltr8-unicode-units, so that the error states its length: a text of any
-size costs a count, and no more, to refuse.
+at index 1, a text that starts with a brace for a digit at index 0, and every byte of the range
+before an index is ASCII. A text of fewer than 36 characters is refused for its length at its end,
+and one of more at its 37th byte. At most 36 bytes are read to judge a text. The library's own error
+of a text refused for its length counts it past them, in code points, by ltr8-unicode-units, so that
+the error states its length: a text of any size costs a count, and no more, to refuse. A check, a
+quiet read and a caller's refusal count nothing.
 
 ```go
-_, err := uuids.Parse("urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+_, err := uuids.Standard.Parse("urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
 if refusal, ok := errors.AsType[*uuids.SyntaxError](err); ok {
 	fmt.Println(refusal.Reason, refusal.Index)
 }
-_, err = uuids.Parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf")
+_, err = uuids.Standard.Parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf")
 fmt.Println(err)
 // Output:
 // DIGIT 0
 // uuids: text of 35 code points ends at index 35, before its 36th character
 ```
 
-A read of a range of a larger text is a slice of it. Its index counts from the slice's start:
-
-```go
-line := "id=f81d4fae-7dec-11d0-a765-00a0c91e6bf6;"
-id, err := uuids.Parse(line[3:39])
-fmt.Println(id, err)
-_, err = uuids.Parse(line[3:40]) // An index counts from the slice's start.
-if refusal, ok := errors.AsType[*uuids.SyntaxError](err); ok {
-	fmt.Println(refusal.Reason, refusal.Index)
-}
-// Output:
-// f81d4fae-7dec-11d0-a765-00a0c91e6bf6 <nil>
-// LENGTH 36
-```
-
-`Valid` answers whether a text is a UUID's, and `FromBytes` refuses any number of octets but 16.
-The language's conversion of a slice to an array panics for fewer and drops the rest of more, in
-silence.
-
-A caller who holds the text as bytes writes `uuids.Parse(string(octets))`. The conversion copies,
-and 37 bytes of a long slice are enough to give every answer but the length that a refusal
-states: `string(octets[:min(len(octets), 37)])`.
+`FromBytes` refuses any number of octets but 16. The language's conversion of a slice to an array
+panics for fewer and drops the rest of more, in silence.
 
 A message is for reading and may change, and the reason and the index are the contract. **A
 refusal holds nothing of the input**, so an error and its message are safe to log. A `*SyntaxError`
-holds a reason and an index, its message states the text's length in code points for
-`ReasonLength`, and a `*ConstraintError` holds the option. A caller who shows its text quotes it
-itself, and one who wants the UUID that a parser refused reads the text with `Parse`.
+holds a reason and an index, its message states the length in code points of the text or the range
+for `ReasonLength`, and a `*ConstraintError` holds the option. A caller who shows its text quotes it
+itself, or makes a refusal of its own (A caller's own refusal), and one who wants the UUID that a
+format refused reads the text with `Standard.Parse`.
+
+### The writes
+
+A format writes by appending to the caller's `[]byte`, as Go's own writers do, and answers the
+longer slice:
+
+| Write | Of | Its check |
+|---|---|---|
+| `Append(dst, id)` | a `uuid.UUID` | `Writable(id)` |
+| `AppendHalves(dst, most, least)` | the two halves of a caller's own value, as a value function is handed them | `WritableHalves(most, least)` |
+| `AppendString(dst, text)` | a text, as it is, where `ParseString` reads it | `WritableString(text)` |
+
+A UUID is written in lower case, the standard library's spelling and RFC 9562's recommendation.
+`AppendString` writes the text as it was given, in the case it was given, where the format's read
+takes it, and refuses it with the read's reason and index where the read refuses it.
+
+```go
+id := uuid.MustParse("F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6")
+dst, err := uuids.Standard.Append([]byte("id="), id)
+fmt.Printf("%s %v\n", dst, err)
+dst, err = uuids.Standard.AppendString(nil, "F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6")
+fmt.Printf("%s %v\n", dst, err)
+_, err = uuids.Standard.AppendString(nil, "{f81d4fae-7dec-11d0-a765-00a0c91e6bf6}")
+fmt.Println(err)
+// Output:
+// id=f81d4fae-7dec-11d0-a765-00a0c91e6bf6 <nil>
+// F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6 <nil>
+// uuids: no hexadecimal digit at index 0
+```
+
+**What a format writes, its read reads back as the same UUID, and what its read would refuse of
+the text it would write, the write refuses**, with the same constraint. Every UUID has a text, so a
+write of a value is refused by an option alone: `Standard` writes every UUID, the Nil and the Max
+among them, and the zero `uuid.UUID` is the Nil UUID. A refused write answers `dst` as it was, and
+writes nothing past its length either. The checks answer what the writes would, and make nothing.
+
+To a `bytes.Buffer`, `buf.Write(f.Append(buf.AvailableBuffer(), id))` copies nothing. There is no
+write to an `io.Writer`: a write to one may fail half done, and a refused write writes nothing.
 
 ### The standard library's own reads
 
@@ -122,42 +195,137 @@ calls, and `Rows.Scan` of `database/sql`, which reads a `string` into a `*uuid.U
 `uuid.Parse`. It reads `[]byte` of 16 octets as the raw octets of the UUID, whatever they are, and
 any other length with `UnmarshalText`. They are lax reads, and none of them is this library's.
 
-`uuids.Parse` stands beside `uuid.Parse` for a caller who wants one text and no other, with the
-reason and the index of a refusal. The two have one signature, so a name that lacks its `s` compiles
-and takes the lax read. A caller who takes a UUID from a document, a header or a database is the one
-to ask for it: scan a column into a `string`, and call `uuids.Parse` on it.
+`uuids.Standard.Parse` stands beside `uuid.Parse` for a caller who wants one text and no other,
+with the reason and the index of a refusal. A caller who takes a UUID from a document, a header or a
+database is the one to ask for it: scan a column into a `string`, and read it with a format.
 
-### Some variants and versions
+### Options
 
-A parser admits the UUIDs of the variants and versions that its options list, and refuses another
-with a `*ConstraintError` that names the option. The zero `Parser` admits every UUID, and so is the
-`Parser` beside an error of `NewParser`: **the error is not to be ignored**, since a `p, _ :=` of
-options that admit nothing gives a parser that admits everything.
+| Field of `Options` | Where it is not set | What it is |
+|---|---|---|
+| `Variants` | every variant | the variants a format reads and writes, a `[]Variant` |
+| `Versions` | every version | the versions of the IETF variant it reads and writes, a `[]int` of 0 to 15 |
+| `ReadRefusal` | the library's errors | what makes the error of a refused read |
+| `WriteRefusal` | the library's errors | what makes the error of a refused write |
+
+A format admits the UUIDs of the variants and versions that its options list, and refuses another
+with a `*ConstraintError` that names the option, `Variants` or `Versions`, the variants judged
+first. A UUID of the IETF variant has a version, and one of another variant has none, so `Versions`
+refuses every UUID of another variant.
 
 ```go
-parser, err := uuids.NewParser(uuids.ParserOptions{
+format, err := uuids.NewFormat(uuids.Options{
 	Variants: []uuids.Variant{uuids.VariantIETF},
 	Versions: []int{4, 7},
 })
 if err != nil {
 	panic(err)
 }
-_, err = parser.Parse("919108f7-52d1-4320-9bac-f847db4148a8")
+_, err = format.Parse("919108f7-52d1-4320-9bac-f847db4148a8")
 fmt.Println(err)
-_, err = parser.Parse("c232ab00-9414-11ec-b3c8-9f6bdeced846") // A version 1.
+_, err = format.Parse("c232ab00-9414-11ec-b3c8-9f6bdeced846") // A version 1.
 if refusal, ok := errors.AsType[*uuids.ConstraintError](err); ok {
 	fmt.Println(refusal.Constraint)
 }
+dst, err := format.Append([]byte("id="), uuid.Nil())
+fmt.Printf("%s %v\n", dst, err)
 // Output:
 // <nil>
 // Versions
+// id= uuids: the UUID is refused by Variants
 ```
 
 A list is a set, so a thing named twice admits what it would named once. An option that is `nil` is
-not set. A list that is empty and not `nil` admits nothing, and `NewParser` refuses it, as it does
+not set. A list that is empty and not `nil` admits nothing, and `NewFormat` refuses it, as it does
 a variant that is none of the four, a version outside 0 to 15, and a list of versions beside a list
-of variants that has no `IETF`, the one variant with a version. The parser holds none of the slices
-given, so a change to one afterwards changes nothing.
+of variants that has no `IETF`, the one variant with a version. **The error is not to be ignored**:
+the `*Format` beside it is nil. A format holds none of the slices given, so a change to one
+afterwards changes nothing. Its accessors, `Variants()` and `Versions()`, answer the set that holds
+in it and whether the option is set, the variants in the order of RFC 9562's Table 1 and the
+versions ascending, in a slice of their own, so a format made again from them reads and writes as
+it does. The zero `Format` is none that a caller made, and panics where it is used.
+
+### A caller's own refusal
+
+A format made with a `ReadRefusal` or a `WriteRefusal` returns the error that it answers, as it
+is, where a read or a write refuses, and makes none of the library's. Each method is handed what
+was read or written, then the format that refused, then why:
+
+| Method | Reached by | Handed | A caller does with it |
+|---|---|---|---|
+| `ReadRefusal.Syntax(text, from, to, f, reason, index)` | every read of a text that is no UUID's | the very string the read was given, the same string, and the range; the index into it | says what was wrong and where, quoting the caller's own text |
+| `ReadRefusal.Constraint(text, from, to, f, constraint, variant, version)` | every read of a UUID an option refuses | the same, the option, the UUID's variant and the four bits of its version field | says which UUID the field holds and what it may hold |
+| `WriteRefusal.Syntax(text, f, reason, index)` | `AppendString` of a text the read refuses | the caller's own string | as the read's |
+| `WriteRefusal.Constraint(text, f, constraint, variant, version)` | every write of a UUID an option refuses | the caller's own string of `AppendString`, or the text `Append` and `AppendHalves` would have written, made for the call alone | as the read's |
+
+The version bits are those of the field whatever the variant, as RFC 9562 lays the field out in
+the IETF variant; `VersionOf` answers whether they are a version. A read of octets hands its refusal
+the array up to the range's end as a new string, made for the call alone, whose every byte is the
+array's, so that an index into it is one into the array. A method is called only where a read or a
+write refuses: never by a `TryParse`, a check, or a read or a write that succeeds. Each answers an
+error and never a value; a nil error panics. The library's own errors are what a format of a nil
+refusal returns, and a caller that answers some kinds itself makes the library's for the rest,
+`&uuids.ConstraintError{Constraint: constraint}`, since their fields are exported.
+
+```go
+// errField is a caller's own error, which names the field the text was read for.
+type errField struct{ field string }
+
+func (e errField) Error() string { return "the field " + e.field + " is no UUID" }
+
+// fieldRefusal is a caller's own refusal of a read.
+type fieldRefusal struct{ field string }
+
+func (r fieldRefusal) Syntax(text string, from, to int, f *uuids.Format, reason uuids.Reason,
+	index int) error {
+	return errField{r.field}
+}
+
+func (r fieldRefusal) Constraint(text string, from, to int, f *uuids.Format,
+	constraint uuids.Constraint, variant uuids.Variant, version int) error {
+	return fmt.Errorf("the field %s is a UUID of %s, version bits %d, and %s refuses it",
+		r.field, variant, version, constraint)
+}
+```
+
+```go
+format, err := uuids.NewFormat(uuids.Options{
+	Versions:    []int{7},
+	ReadRefusal: fieldRefusal{"order"},
+})
+if err != nil {
+	panic(err)
+}
+_, err = format.Parse("not a UUID")
+fmt.Println(err, errors.As(err, new(errField)))
+_, err = format.Parse("919108f7-52d1-4320-9bac-f847db4148a8")
+fmt.Println(err)
+// Output:
+// the field order is no UUID true
+// the field order is a UUID of IETF, version bits 4, and Versions refuses it
+```
+
+### Binding one read and one write
+
+A method value is a function: `f.Parse` is a `func(string) (uuid.UUID, error)`, `f.ParseRange` a
+`func(string, int, int) (uuid.UUID, error)` and `f.Append` a `func([]byte, uuid.UUID) ([]byte,
+error)`, and of a `string` there are `f.ParseString`, `f.ParseStringRange` and `f.AppendString`. A
+format has one read of each of those shapes and one write for each type, so a caller that binds a
+field's type finds them by signature. A caller's own type binds through a value function closed
+over when the binding is made and `AppendHalves`. The test `tie/tie_test.go` binds so.
+
+### From 1.0.0
+
+| 1.0.0 | Now |
+|---|---|
+| `Parse(text)` | `Standard.Parse(text)` |
+| `Valid(text)` | `Standard.Valid(text)` |
+| `NewParser(ParserOptions{...})` | `NewFormat(Options{...})` |
+| `Parser`, `parser.Parse`, `parser.Valid` | `*Format`, `f.Parse`, `f.Valid` |
+| `ParserOptions` | `Options` |
+| `Parse(text[from:to])`, whose index counts from `from` | `Standard.ParseRange(text, from, to)`, whose index counts from 0 |
+| `Parse(string(octets))` | `Standard.ParseBytes(octets, 0, len(octets))`, which copies nothing |
+| `id.String()`, which no option judges | `f.Append(dst, id)`, held to the format's options |
 
 ### What the bits mean
 
@@ -194,6 +362,7 @@ go mod tidy -diff
 go vet ./...
 go test ./...
 go test -run '^$' -fuzz FuzzParse -fuzztime 30s -fuzzminimizetime 10x .
+go test -race -run 'TestAFormatIsSafeForConcurrentUse' .
 GOARCH=386 go test ./...         # where an int has 32 bits; it runs on x86 alone
 ```
 
@@ -210,10 +379,34 @@ every port at once, from an issue at the hub, which a pull request to one port c
 hub's [CONTRIBUTING.md](https://github.com/ltr8-io/ltr8-uuid/blob/main/CONTRIBUTING.md) gives the
 policy in full.
 
+## Cost
+
+A read and a write make nothing. What allocates, as `TestNoReadAllocatesWhereItNeedNot` and
+`TestARefusalOverALongTextAllocatesOnce` count it:
+
+| Call | Allocations |
+|---|---|
+| every read, quiet read and check, of a text read and of one refused | none, but the error of a refusal |
+| `ParseStringBytes` and `TryParseStringBytes` of a UUID | the string answered, once |
+| a refusal of the library's | the error, once |
+| a refusal through a caller's refusal that answers a held error | none, but the string of a read of octets, of the array to the range's end, and the text `Append` and `AppendHalves` would have written |
+| `Append`, `AppendHalves` and `AppendString`, into a buffer that holds what they write | none |
+
 ## Origin
 
 ltr8-uuid is written for [TSON](https://tson.io) (Typed Schema Object Notation), whose values
 include UUIDs. It knows nothing of TSON and is useful without it.
+
+This port is written from [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562) and the hub's
+documents: the surface of every port in
+[`docs/surface.md`](https://github.com/ltr8-io/ltr8-uuid/blob/main/docs/surface.md), the answers
+where the standard leaves a choice in
+[`docs/answers.md`](https://github.com/ltr8-io/ltr8-uuid/blob/main/docs/answers.md), and where the
+ports differ in
+[`docs/differences.md`](https://github.com/ltr8-io/ltr8-uuid/blob/main/docs/differences.md). It is
+held to the hub's conformance suite,
+[`conformance/cases`](https://github.com/ltr8-io/ltr8-uuid/tree/main/conformance/cases), which its
+tests read.
 
 ## Licence
 

@@ -13,7 +13,7 @@ import (
 )
 
 func Example() {
-	id, err := uuids.Parse("017F22E2-79B0-7CC3-98C4-DC0C0C07398F")
+	id, err := uuids.Standard.Parse("017F22E2-79B0-7CC3-98C4-DC0C0C07398F")
 	if err != nil {
 		panic(err)
 	}
@@ -26,35 +26,119 @@ func Example() {
 	// 1645557742000
 }
 
-func ExampleParse() {
-	_, err := uuids.Parse("urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+func ExampleFormat_Parse() {
+	_, err := uuids.Standard.Parse("urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
 	if refusal, ok := errors.AsType[*uuids.SyntaxError](err); ok {
 		fmt.Println(refusal.Reason, refusal.Index)
 	}
-	_, err = uuids.Parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf")
+	_, err = uuids.Standard.Parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf")
 	fmt.Println(err)
 	// Output:
 	// DIGIT 0
 	// uuids: text of 35 code points ends at index 35, before its 36th character
 }
 
-func ExampleNewParser() {
-	parser, err := uuids.NewParser(uuids.ParserOptions{
+func ExampleFormat_ParseRange() {
+	line := "id=f81d4fae-7dec-11d0-a765-00a0c91e6bf6;"
+	id, err := uuids.Standard.ParseRange(line, 3, 39)
+	fmt.Println(id, err)
+	_, err = uuids.Standard.ParseRange(line, 3, 40) // An index counts from the start of line.
+	if refusal, ok := errors.AsType[*uuids.SyntaxError](err); ok {
+		fmt.Println(refusal.Reason, refusal.Index)
+	}
+	octets := []byte(line)
+	id, err = uuids.Standard.ParseBytes(octets, 3, 39)
+	fmt.Println(id, err)
+	// Output:
+	// f81d4fae-7dec-11d0-a765-00a0c91e6bf6 <nil>
+	// LENGTH 39
+	// f81d4fae-7dec-11d0-a765-00a0c91e6bf6 <nil>
+}
+
+func ExampleNewFormat() {
+	format, err := uuids.NewFormat(uuids.Options{
 		Variants: []uuids.Variant{uuids.VariantIETF},
 		Versions: []int{4, 7},
 	})
 	if err != nil {
 		panic(err)
 	}
-	_, err = parser.Parse("919108f7-52d1-4320-9bac-f847db4148a8")
+	_, err = format.Parse("919108f7-52d1-4320-9bac-f847db4148a8")
 	fmt.Println(err)
-	_, err = parser.Parse("c232ab00-9414-11ec-b3c8-9f6bdeced846") // A version 1.
+	_, err = format.Parse("c232ab00-9414-11ec-b3c8-9f6bdeced846") // A version 1.
 	if refusal, ok := errors.AsType[*uuids.ConstraintError](err); ok {
 		fmt.Println(refusal.Constraint)
 	}
+	dst, err := format.Append([]byte("id="), uuid.Nil())
+	fmt.Printf("%s %v\n", dst, err)
 	// Output:
 	// <nil>
 	// Versions
+	// id= uuids: the UUID is refused by Variants
+}
+
+func ExampleFormat_Append() {
+	id := uuid.MustParse("F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6")
+	dst, err := uuids.Standard.Append([]byte("id="), id)
+	fmt.Printf("%s %v\n", dst, err)
+	dst, err = uuids.Standard.AppendString(nil, "F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6")
+	fmt.Printf("%s %v\n", dst, err)
+	_, err = uuids.Standard.AppendString(nil, "{f81d4fae-7dec-11d0-a765-00a0c91e6bf6}")
+	fmt.Println(err)
+	// Output:
+	// id=f81d4fae-7dec-11d0-a765-00a0c91e6bf6 <nil>
+	// F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6 <nil>
+	// uuids: no hexadecimal digit at index 0
+}
+
+// A key of the caller's own, made of the two halves and written from them.
+type key struct{ high, low uint64 }
+
+func ExampleParseValue() {
+	k, err := uuids.ParseValue(uuids.Standard, "017f22e2-79b0-7cc3-98c4-dc0c0c07398f",
+		func(most, least uint64) key { return key{most, least} })
+	fmt.Printf("%#x %#x %v\n", k.high, k.low, err)
+	dst, err := uuids.Standard.AppendHalves(nil, k.high, k.low)
+	fmt.Printf("%s %v\n", dst, err)
+	// Output:
+	// 0x17f22e279b07cc3 0x98c4dc0c0c07398f <nil>
+	// 017f22e2-79b0-7cc3-98c4-dc0c0c07398f <nil>
+}
+
+// errField is a caller's own error, which names the field the text was read for.
+type errField struct{ field string }
+
+func (e errField) Error() string { return "the field " + e.field + " is no UUID" }
+
+// fieldRefusal is a caller's own refusal of a read.
+type fieldRefusal struct{ field string }
+
+func (r fieldRefusal) Syntax(text string, from, to int, f *uuids.Format, reason uuids.Reason,
+	index int) error {
+	return errField{r.field}
+}
+
+func (r fieldRefusal) Constraint(text string, from, to int, f *uuids.Format,
+	constraint uuids.Constraint, variant uuids.Variant, version int) error {
+	return fmt.Errorf("the field %s is a UUID of %s, version bits %d, and %s refuses it",
+		r.field, variant, version, constraint)
+}
+
+func ExampleReadRefusal() {
+	format, err := uuids.NewFormat(uuids.Options{
+		Versions:    []int{7},
+		ReadRefusal: fieldRefusal{"order"},
+	})
+	if err != nil {
+		panic(err)
+	}
+	_, err = format.Parse("not a UUID")
+	fmt.Println(err, errors.As(err, new(errField)))
+	_, err = format.Parse("919108f7-52d1-4320-9bac-f847db4148a8")
+	fmt.Println(err)
+	// Output:
+	// the field order is no UUID true
+	// the field order is a UUID of IETF, version bits 4, and Versions refuses it
 }
 
 func ExampleFromBytes() {
@@ -68,19 +152,6 @@ func ExampleFromBytes() {
 	// uuids: 15 octets, and a UUID has 16
 }
 
-func ExampleParse_range() {
-	line := "id=f81d4fae-7dec-11d0-a765-00a0c91e6bf6;"
-	id, err := uuids.Parse(line[3:39])
-	fmt.Println(id, err)
-	_, err = uuids.Parse(line[3:40]) // An index counts from the slice's start.
-	if refusal, ok := errors.AsType[*uuids.SyntaxError](err); ok {
-		fmt.Println(refusal.Reason, refusal.Index)
-	}
-	// Output:
-	// f81d4fae-7dec-11d0-a765-00a0c91e6bf6 <nil>
-	// LENGTH 36
-}
-
 // The README's examples are these, which run: a block of the README that no example holds fails.
 func TestReadmeExamplesAreRun(t *testing.T) {
 	source, err := os.ReadFile("example_test.go")
@@ -92,7 +163,7 @@ func TestReadmeExamplesAreRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocks := regexp.MustCompile("(?s)```go\n(.*?)```").FindAllStringSubmatch(string(readme), -1)
-	if len(blocks) < 4 {
+	if len(blocks) < 7 {
 		t.Errorf("the README has %d examples", len(blocks))
 	}
 	unindented := regexp.MustCompile(`(?m)^[\t ]+`)

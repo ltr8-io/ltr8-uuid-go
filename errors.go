@@ -19,9 +19,10 @@ const (
 	ReasonDigit Reason = "DIGIT"
 )
 
-// A ParserError is a refusal of a read: a [*SyntaxError] or a [*ConstraintError], and no other type
-// implements it, so a caller finds either with errors.As and a pointer to a ParserError. A later
-// version may add a kind of refusal, so a type switch over a ParserError has a default.
+// A ParserError is a refusal of a read or of a write by the library: a [*SyntaxError] or a
+// [*ConstraintError], and no other type implements it, so a caller finds either with errors.As and
+// a pointer to a ParserError. A later version may add a kind of refusal, so a type switch over a
+// ParserError has a default.
 type ParserError interface {
 	error
 	parserError()
@@ -36,12 +37,15 @@ func (*ConstraintError) parserError() {}
 type SyntaxError struct {
 	// Reason is why the text is refused.
 	Reason Reason
-	// Index counts bytes from the start of the text given.
+	// Index counts bytes from the start of the text given, and not from the start of a range of
+	// it.
 	Index int
 
-	// length is the text's length in code points where the reason is ReasonLength, which only the
-	// message states. Each ill-formed subpart of UTF-8 counts one.
-	length int
+	// length is the length in code points of the text read where the reason is ReasonLength,
+	// which only the message states, and counted says that it was counted: an error a caller
+	// builds has no count. Each ill-formed subpart of UTF-8 counts one.
+	length  int
+	counted bool
 }
 
 // Error says what is wrong and where, and quotes none of the text.
@@ -51,14 +55,17 @@ func (e *SyntaxError) Error() string {
 		return fmt.Sprintf("uuids: no hexadecimal digit at index %d", e.Index)
 	case e.Reason == ReasonSeparator:
 		return fmt.Sprintf("uuids: no hyphen at index %d", e.Index)
-	case e.Reason == ReasonLength && e.Index >= textLength && e.length == 0:
-		// An error a caller built has no count, and a long text never has none.
-		return fmt.Sprintf("uuids: text continues past its %dth character, at index %d", textLength, e.Index)
-	case e.Reason == ReasonLength && e.Index >= textLength:
+	case e.Reason == ReasonLength && e.length > textLength: // An error a caller built has no count.
 		return fmt.Sprintf("uuids: text of %d code points continues past its %dth character, at index %d",
 			e.length, textLength, e.Index)
+	case e.Reason == ReasonLength && e.counted:
+		return fmt.Sprintf("uuids: text of %d code points ends at index %d, before its %dth character",
+			e.length, e.Index, textLength)
+	case e.Reason == ReasonLength && e.Index >= textLength:
+		return fmt.Sprintf("uuids: text continues past its %dth character, at index %d", textLength, e.Index)
 	case e.Reason == ReasonLength:
-		// Every byte before a short text's end is ASCII, so its length is its index.
+		// An error a caller built of a whole text: every byte before a short text's end is ASCII,
+		// so its length is its index.
 		return fmt.Sprintf("uuids: text of %d code points ends at index %d, before its %dth character",
 			e.Index, e.Index, textLength)
 	}
@@ -66,7 +73,7 @@ func (e *SyntaxError) Error() string {
 }
 
 // A Constraint is an option that a UUID breaks. Its text is the name of the option's field in
-// [ParserOptions]. A later version may add one, so a switch over a Constraint has a default.
+// [Options]. A later version may add one, so a switch over a Constraint has a default.
 type Constraint string
 
 const (
@@ -77,9 +84,9 @@ const (
 	ConstraintVersions Constraint = "Versions"
 )
 
-// A ConstraintError is the refusal of a text that is a UUID, for an option that the UUID breaks.
-// It holds the option and nothing of the text or of the UUID read from it, so it is safe to log. A
-// caller who wants the UUID reads the text with [Parse].
+// A ConstraintError is the refusal of a text that is a UUID, or of a UUID to write, for an option
+// that the UUID breaks. It holds the option and nothing of the text or of the UUID, so it is safe
+// to log. A caller who wants the UUID reads the text with [Standard], whose read admits every UUID.
 type ConstraintError struct {
 	// Constraint is the option that the UUID breaks.
 	Constraint Constraint

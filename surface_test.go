@@ -18,33 +18,74 @@ import (
 	uuids "ltr8.io/uuid"
 )
 
-// The surface is what the standard library's UUID lacks and nothing more: what is public after
-// 1.0.0 cannot be taken away. A name added here is added to the hub's docs/surface.md too.
+// The surface is what the standard library's UUID lacks and nothing more: what is public after a
+// release cannot be taken away. A name added here is added to the hub's docs/surface.md too.
 var wantSurface = []string{
 	"ConstraintError", "ConstraintError.Constraint", "ConstraintError.Error",
 	"Constraint", "ConstraintVariants", "ConstraintVersions",
-	"FromBytes", "ParserError",
+	"Format", "Format.Append", "Format.AppendHalves", "Format.AppendString",
+	"Format.Parse", "Format.ParseBytes", "Format.ParseRange",
+	"Format.ParseString", "Format.ParseStringBytes", "Format.ParseStringRange",
+	"Format.TryParse", "Format.TryParseBytes", "Format.TryParseRange",
+	"Format.TryParseString", "Format.TryParseStringBytes", "Format.TryParseStringRange",
+	"Format.Valid", "Format.ValidBytes", "Format.ValidRange", "Format.Variants", "Format.Versions",
+	"Format.Writable", "Format.WritableHalves", "Format.WritableString",
+	"FromBytes", "NewFormat", "Options", "Options.ReadRefusal", "Options.Variants",
+	"Options.Versions", "Options.WriteRefusal",
+	"ParseValue", "ParseValueBytes", "ParseValueRange", "ParserError",
+	"ReadRefusal", "ReadRefusal.Constraint", "ReadRefusal.Syntax",
+	"Reason", "ReasonDigit", "ReasonLength", "ReasonSeparator", "Standard",
 	"SyntaxError", "SyntaxError.Error", "SyntaxError.Index", "SyntaxError.Reason",
-	"Parse", "Parser", "Parser.Parse", "Parser.Valid", "ParserOptions", "ParserOptions.Variants",
-	"ParserOptions.Versions", "NewParser",
-	"Reason", "ReasonDigit", "ReasonLength", "ReasonSeparator",
-	"TimeOf", "TimestampField",
-	"Valid", "Variant", "VariantIETF", "VariantMicrosoftCompatible", "VariantNCSCompatible",
+	"TimeOf", "TimestampField", "TryParseValue", "TryParseValueBytes", "TryParseValueRange",
+	"Variant", "VariantIETF", "VariantMicrosoftCompatible", "VariantNCSCompatible",
 	"VariantOf", "VariantReservedFuture", "VersionOf",
+	"WriteRefusal", "WriteRefusal.Constraint", "WriteRefusal.Syntax",
 }
 
 // What the signatures are, which compile or do not.
 var (
-	_ func(string) (uuid.UUID, error)                 = uuids.Parse
-	_ func(string) bool                               = uuids.Valid
-	_ func([]byte) (uuid.UUID, error)                 = uuids.FromBytes
-	_ func(uuid.UUID) uuids.Variant                   = uuids.VariantOf
-	_ func(uuid.UUID) (int, bool)                     = uuids.VersionOf
-	_ func(uuid.UUID) (int64, bool)                   = uuids.TimestampField
-	_ func(uuid.UUID) (time.Time, bool)               = uuids.TimeOf
-	_ func(uuids.ParserOptions) (uuids.Parser, error) = uuids.NewParser
-	_ func(uuids.Parser, string) (uuid.UUID, error)   = uuids.Parser.Parse
-	_ func(uuids.Parser, string) bool                 = uuids.Parser.Valid
+	_ func([]byte) (uuid.UUID, error)                             = uuids.FromBytes
+	_ func(uuid.UUID) uuids.Variant                               = uuids.VariantOf
+	_ func(uuid.UUID) (int, bool)                                 = uuids.VersionOf
+	_ func(uuid.UUID) (int64, bool)                               = uuids.TimestampField
+	_ func(uuid.UUID) (time.Time, bool)                           = uuids.TimeOf
+	_ func(uuids.Options) (*uuids.Format, error)                  = uuids.NewFormat
+	_ *uuids.Format                                               = uuids.Standard
+	_ func(*uuids.Format) ([]uuids.Variant, bool)                 = (*uuids.Format).Variants
+	_ func(*uuids.Format) ([]int, bool)                           = (*uuids.Format).Versions
+	_ func(*uuids.Format, string) (uuid.UUID, error)              = (*uuids.Format).Parse
+	_ func(*uuids.Format, string, int, int) (uuid.UUID, error)    = (*uuids.Format).ParseRange
+	_ func(*uuids.Format, []byte, int, int) (uuid.UUID, error)    = (*uuids.Format).ParseBytes
+	_ func(*uuids.Format, string) (uuid.UUID, bool)               = (*uuids.Format).TryParse
+	_ func(*uuids.Format, string, int, int) (uuid.UUID, bool)     = (*uuids.Format).TryParseRange
+	_ func(*uuids.Format, []byte, int, int) (uuid.UUID, bool)     = (*uuids.Format).TryParseBytes
+	_ func(*uuids.Format, string) (string, error)                 = (*uuids.Format).ParseString
+	_ func(*uuids.Format, string, int, int) (string, error)       = (*uuids.Format).ParseStringRange
+	_ func(*uuids.Format, []byte, int, int) (string, error)       = (*uuids.Format).ParseStringBytes
+	_ func(*uuids.Format, string) (string, bool)                  = (*uuids.Format).TryParseString
+	_ func(*uuids.Format, string, int, int) (string, bool)        = (*uuids.Format).TryParseStringRange
+	_ func(*uuids.Format, []byte, int, int) (string, bool)        = (*uuids.Format).TryParseStringBytes
+	_ func(*uuids.Format, string) bool                            = (*uuids.Format).Valid
+	_ func(*uuids.Format, string, int, int) bool                  = (*uuids.Format).ValidRange
+	_ func(*uuids.Format, []byte, int, int) bool                  = (*uuids.Format).ValidBytes
+	_ func(*uuids.Format, []byte, uuid.UUID) ([]byte, error)      = (*uuids.Format).Append
+	_ func(*uuids.Format, []byte, uint64, uint64) ([]byte, error) = (*uuids.Format).AppendHalves
+	_ func(*uuids.Format, []byte, string) ([]byte, error)         = (*uuids.Format).AppendString
+	_ func(*uuids.Format, uuid.UUID) bool                         = (*uuids.Format).Writable
+	_ func(*uuids.Format, uint64, uint64) bool                    = (*uuids.Format).WritableHalves
+	_ func(*uuids.Format, string) bool                            = (*uuids.Format).WritableString
+
+	_ func(*uuids.Format, string, func(uint64, uint64) int) (int, error)           = uuids.ParseValue[int]
+	_ func(*uuids.Format, string, int, int, func(uint64, uint64) int) (int, error) = uuids.ParseValueRange[int]
+	_ func(*uuids.Format, []byte, int, int, func(uint64, uint64) int) (int, error) = uuids.ParseValueBytes[int]
+	_ func(*uuids.Format, string, func(uint64, uint64) int) (int, bool)            = uuids.TryParseValue[int]
+	_ func(*uuids.Format, string, int, int, func(uint64, uint64) int) (int, bool)  = uuids.TryParseValueRange[int]
+	_ func(*uuids.Format, []byte, int, int, func(uint64, uint64) int) (int, bool)  = uuids.TryParseValueBytes[int]
+
+	_ func(uuids.ReadRefusal, string, int, int, *uuids.Format, uuids.Reason, int) error                    = uuids.ReadRefusal.Syntax
+	_ func(uuids.ReadRefusal, string, int, int, *uuids.Format, uuids.Constraint, uuids.Variant, int) error = uuids.ReadRefusal.Constraint
+	_ func(uuids.WriteRefusal, string, *uuids.Format, uuids.Reason, int) error                             = uuids.WriteRefusal.Syntax
+	_ func(uuids.WriteRefusal, string, *uuids.Format, uuids.Constraint, uuids.Variant, int) error          = uuids.WriteRefusal.Constraint
 )
 
 func sources(t *testing.T) (*token.FileSet, []*ast.File) {
@@ -110,6 +151,15 @@ func exported(t *testing.T) (names, undocumented []string) {
 							continue
 						}
 						add(s.Name.Name, d.Doc != nil || s.Doc != nil)
+						if it, ok := s.Type.(*ast.InterfaceType); ok {
+							for _, method := range it.Methods.List {
+								for _, mn := range method.Names {
+									if mn.IsExported() {
+										add(s.Name.Name+"."+mn.Name, method.Doc != nil)
+									}
+								}
+							}
+						}
 						if st, ok := s.Type.(*ast.StructType); ok {
 							for _, field := range st.Fields.List {
 								for _, fn := range field.Names {
@@ -165,7 +215,11 @@ func TestNoDependency(t *testing.T) {
 			if strings.Contains(first, ".") && path != "ltr8.io/uuid" && path != "ltr8.io/unicode-units" {
 				t.Errorf("%s imports %s", name, path)
 			}
-			if path == "unsafe" || path == "reflect" && !strings.HasSuffix(name, "_test.go") {
+			// The guard test alone looks at memory: it holds a refusal to the very string, and a
+			// read to the bytes it may read.
+			guard := name == "guard_test.go"
+			if (path == "unsafe" || path == "syscall") && !guard ||
+				path == "reflect" && !strings.HasSuffix(name, "_test.go") {
 				t.Errorf("%s imports %s", name, path)
 			}
 		}
@@ -197,7 +251,7 @@ func TestTheKindOfEachName(t *testing.T) {
 		t.Errorf("the names are %v", names)
 	}
 	errorType := reflect.TypeFor[error]()
-	for _, value := range []any{uuids.SyntaxError{}, uuids.ConstraintError{}, uuids.Parser{}, uuids.ParserOptions{}} {
+	for _, value := range []any{uuids.SyntaxError{}, uuids.ConstraintError{}, uuids.Format{}, uuids.Options{}} {
 		if reflect.TypeOf(value).Implements(errorType) {
 			t.Errorf("a %T as a value is an error: only its pointer is", value)
 		}
@@ -219,11 +273,13 @@ func TestTheKindOfEachName(t *testing.T) {
 			{"Reason", reflect.TypeFor[uuids.Reason]()}, {"Index", reflect.TypeFor[int]()}}},
 		{reflect.TypeFor[uuids.ConstraintError](), []field{
 			{"Constraint", reflect.TypeFor[uuids.Constraint]()}}},
-		{reflect.TypeFor[uuids.ParserOptions](), []field{
-			{"Variants", reflect.TypeFor[[]uuids.Variant]()}, {"Versions", reflect.TypeFor[[]int]()}}},
+		{reflect.TypeFor[uuids.Options](), []field{
+			{"Variants", reflect.TypeFor[[]uuids.Variant]()}, {"Versions", reflect.TypeFor[[]int]()},
+			{"ReadRefusal", reflect.TypeFor[uuids.ReadRefusal]()},
+			{"WriteRefusal", reflect.TypeFor[uuids.WriteRefusal]()}}},
 	} {
-		// A SyntaxError holds one more, unexported: the length its message states, which
-		// TestErrorsHoldNoText holds.
+		// A SyntaxError holds two more, unexported: the length its message states, and whether it
+		// was counted, which TestErrorsHoldNoText holds.
 		exported := 0
 		for i := range tc.typ.NumField() {
 			if tc.typ.Field(i).IsExported() {
@@ -241,19 +297,24 @@ func TestTheKindOfEachName(t *testing.T) {
 			}
 		}
 	}
-	// A Parser shows no field but the guard against ==, and its other fields are unexported.
-	parser := reflect.TypeFor[uuids.Parser]()
-	if guard := parser.Field(0); guard.Name != "_" || guard.Type != reflect.TypeFor[[0]func()]() {
-		t.Errorf("the first field of a Parser is %s %v", guard.Name, guard.Type)
+	// A Format shows no field but the guard against ==, and its other fields are unexported. Its
+	// methods are a pointer's, and a value of it has none.
+	format := reflect.TypeFor[uuids.Format]()
+	if guard := format.Field(0); guard.Name != "_" || guard.Type != reflect.TypeFor[[0]func()]() {
+		t.Errorf("the first field of a Format is %s %v", guard.Name, guard.Type)
 	}
-	for i := range parser.NumField() {
-		if parser.Field(i).IsExported() || parser.Field(i).Anonymous {
-			t.Errorf("a Parser's field %s is exported or embedded", parser.Field(i).Name)
+	for i := range format.NumField() {
+		if format.Field(i).IsExported() || format.Field(i).Anonymous {
+			t.Errorf("a Format's field %s is exported or embedded", format.Field(i).Name)
 		}
 	}
-	// Parse and Valid are methods of a Parser value, and Error of a pointer.
-	if m, ok := reflect.TypeFor[uuids.Parser]().MethodByName("Parse"); !ok || m.Type.NumIn() != 2 {
-		t.Error("Parser has no Parse of a value")
+	if n := format.NumMethod(); n != 0 {
+		t.Errorf("a Format value has %d methods", n)
+	}
+	for _, typ := range []reflect.Type{reflect.TypeFor[uuids.ReadRefusal](), reflect.TypeFor[uuids.WriteRefusal]()} {
+		if typ.Kind() != reflect.Interface || typ.NumMethod() != 2 {
+			t.Errorf("%v is a %v of %d methods", typ, typ.Kind(), typ.NumMethod())
+		}
 	}
 	if _, ok := reflect.TypeFor[*uuids.SyntaxError]().MethodByName("Error"); !ok {
 		t.Error("no Error")
@@ -263,24 +324,33 @@ func TestTheKindOfEachName(t *testing.T) {
 	}
 }
 
-// A ParserError is a *SyntaxError or a *ConstraintError, and errors.As finds either by it.
+// A ParserError is a *SyntaxError or a *ConstraintError, and errors.As finds either by it, of a
+// read and of a write.
 func TestParserError(t *testing.T) {
 	for _, text := range []string{"x", "00000000-0000-0000-0000-00000000000"} {
-		_, err := uuids.Parse(text)
+		_, err := uuids.Standard.Parse(text)
 		if pe, ok := errors.AsType[uuids.ParserError](err); !ok || pe == nil {
 			t.Errorf("Parse(%q): %v is no ParserError", text, err)
 		}
+		_, err = uuids.Standard.AppendString(nil, text)
+		if _, ok := errors.AsType[*uuids.SyntaxError](err); !ok {
+			t.Errorf("AppendString(%q): %v is no *SyntaxError", text, err)
+		}
 	}
-	parser, err := uuids.NewParser(uuids.ParserOptions{Versions: []int{4}})
+	format, err := uuids.NewFormat(uuids.Options{Versions: []int{4}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = parser.Parse("00000000-0000-1000-8000-000000000000")
-	var pe uuids.ParserError
-	if !errors.As(err, &pe) {
-		t.Fatalf("%v is no ParserError", err)
-	}
-	if _, ok := pe.(*uuids.ConstraintError); !ok {
-		t.Errorf("a %T", pe)
+	const one = "00000000-0000-1000-8000-000000000000"
+	_, readErr := format.Parse(one)
+	_, writeErr := format.Append(nil, uuid.MustParse(one))
+	for _, err := range []error{readErr, writeErr} {
+		var pe uuids.ParserError
+		if !errors.As(err, &pe) {
+			t.Fatalf("%v is no ParserError", err)
+		}
+		if _, ok := pe.(*uuids.ConstraintError); !ok {
+			t.Errorf("a %T", pe)
+		}
 	}
 }

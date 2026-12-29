@@ -2,6 +2,7 @@ package uuids
 
 import (
 	"fmt"
+	"strconv"
 	"uuid"
 
 	units "ltr8.io/unicode-units"
@@ -10,10 +11,14 @@ import (
 // textLength is the length of RFC 9562's text, which bounds how much of any text is read.
 const textLength = 36
 
+// A text is what a read judges: a string, or octets judged where they are. Each octet is judged
+// alone, so the two are read alike.
+type text interface{ string | []byte }
+
 // scan reads text, and answers the UUID or the reason and the index of the refusal. It reads at
 // most the first 36 bytes and the length of the text, so a long text costs no more than a short
 // one, and it allocates nothing.
-func scan(text string) (id uuid.UUID, reason Reason, index int) {
+func scan[T text](text T) (id uuid.UUID, reason Reason, index int) {
 	n := min(len(text), textLength)
 	digit := 0 // The digits read, which are two to an octet.
 	for i := range n {
@@ -45,32 +50,46 @@ func scan(text string) (id uuid.UUID, reason Reason, index int) {
 	return id, "", 0
 }
 
-// Parse reads text as RFC 9562's form of a UUID: 36 characters, the groups of 8, 4, 4, 4 and 12
-// hexadecimal digits parted by single hyphens, the digits in either case. It reads nothing else:
-// no braces, no "urn:uuid:" prefix, no form without hyphens, no space before or after, no digit of
-// another script.
-//
-// A text that is refused gives a [*SyntaxError], and the UUID beside it is the zero value. At most
-// 36 bytes are read to judge a text, and the length. A text refused for its length is counted in
-// code points, by ltr8-unicode-units, for the error to state.
-func Parse(text string) (uuid.UUID, error) {
-	id, reason, index := scan(text)
-	if reason != "" {
-		length := 0
-		if reason == ReasonLength {
-			// Every byte before the index is ASCII, so a short text is its own count, and a long
-			// one is counted by ltr8-unicode-units, one for each ill-formed subpart.
-			length = units.CodePointsInString(text)
-		}
-		return uuid.UUID{}, &SyntaxError{Reason: reason, Index: index, length: length}
+// part answers text[from:to], and panics where the range is out of the text: from below 0, to
+// below from, or to past len(text). A []byte slice expression checks to against the capacity and
+// not the length, so the check is made here, for a string and a []byte alike, before any octet is
+// read: a read never reaches octets past the length that the caller passed.
+func part[T text](text T, from, to int) T {
+	if from < 0 || to < from || to > len(text) {
+		panic("uuids: the range [" + strconv.Itoa(from) + ":" + strconv.Itoa(to) +
+			"] is out of a text of " + strconv.Itoa(len(text)) + " bytes")
 	}
-	return id, nil
+	return text[from:to]
 }
 
-// Valid reports whether text is a UUID's, as [Parse] reads it.
-func Valid(text string) bool {
-	_, reason, _ := scan(text)
-	return reason == ""
+// codePoints counts the code points of a text, each ill-formed subpart of UTF-8 one, as
+// ltr8-unicode-units counts them.
+func codePoints[T text](text T) int {
+	if s, ok := any(text).(string); ok {
+		return units.CodePointsInString(s)
+	}
+	return units.CodePoints(any(text).([]byte))
+}
+
+// stringOf answers text as a string: a string as it is, and octets copied.
+func stringOf[T text](text T) string {
+	if s, ok := any(text).(string); ok {
+		return s
+	}
+	return string(any(text).([]byte))
+}
+
+// syntaxError is the library's refusal of text, the part read, for the reason at index into it;
+// from is where the part starts in the text given, which the index counts from. A text refused for
+// its length is counted in code points, by ltr8-unicode-units, for the error to state.
+func syntaxError[T text](text T, from int, reason Reason, index int) *SyntaxError {
+	e := &SyntaxError{Reason: reason, Index: from + index}
+	if reason == ReasonLength {
+		// Every byte before the end of a short text is ASCII, so a short text is its own count,
+		// and a long one is counted, one for each ill-formed subpart.
+		e.length, e.counted = codePoints(text), true
+	}
+	return e
 }
 
 // FromBytes makes a UUID of its 16 octets, the first the most significant. It refuses any other

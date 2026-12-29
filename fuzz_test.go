@@ -1,6 +1,7 @@
 package uuids_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"uuid"
@@ -10,7 +11,7 @@ import (
 
 // optionsOfBits makes options of 22 bits: four for the variants, sixteen for the versions, and one
 // each for whether either list is set.
-func optionsOfBits(bits uint32) (options uuids.ParserOptions, makes bool) {
+func optionsOfBits(bits uint32) (options uuids.Options, makes bool) {
 	names := []uuids.Variant{uuids.VariantNCSCompatible, uuids.VariantIETF,
 		uuids.VariantMicrosoftCompatible, uuids.VariantReservedFuture}
 	variantsSet, versionsSet := bits>>20&1 == 1, bits>>21&1 == 1
@@ -35,15 +36,15 @@ func optionsOfBits(bits uint32) (options uuids.ParserOptions, makes bool) {
 	return options, makes
 }
 
-// FuzzParse asks every read of any bytes, and holds the answers to the second reading of the form
-// and to each other.
+// FuzzParse asks every read and write of any bytes, under any options, and holds the answers to
+// the second reading of the form and to each other.
 func FuzzParse(f *testing.F) {
 	for _, text := range []string{
 		"", "-", sample, strings.ToUpper(sample), "{" + sample + "}", "urn:uuid:" + sample,
 		strings.ReplaceAll(sample, "-", ""), sample + "0", sample[:35], "1-2-3-4-5", "\x00", "\xed\xa0\x80",
 		"017f22e2-79b0-7cc3-98c4-dc0c0c07398f", "c232ab00-9414-11ec-b3c8-9f6bdeced846",
 		"1ec9414c-232a-6b00-b3c8-9f6bdeced846", "00000000-0000-0000-0000-000000000000",
-		"ffffffff-ffff-ffff-ffff-ffffffffffff", sample[:8] + "‐" + sample[9:],
+		"ffffffff-ffff-ffff-ffff-ffffffffffff", sample[:8] + "\u2010" + sample[9:],
 	} {
 		f.Add(text, uint32(0))
 		f.Add(text, uint32(0x3fffff))
@@ -51,30 +52,35 @@ func FuzzParse(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, text string, bits uint32) {
 		checkText(t, text)
-		id, err := uuids.Parse(text)
+		id, err := uuids.Standard.Parse(text)
 		options, makes := optionsOfBits(bits)
-		parser, optionsErr := uuids.NewParser(options)
-		if (optionsErr == nil) != makes {
-			t.Fatalf("%+v: %v, want a parser: %v", options, optionsErr, makes)
+		format, optionsErr := uuids.NewFormat(options)
+		if (optionsErr == nil) != makes || (format == nil) == makes {
+			t.Fatalf("%+v: %v, want a format: %v", options, optionsErr, makes)
 		}
 		if optionsErr != nil {
 			return
 		}
-		pid, perr := parser.Parse(text)
+		fid, ferr := format.Parse(text)
 		switch {
 		case err != nil:
-			if perr == nil || perr.Error() != err.Error() {
-				t.Fatalf("%q: %v and %v", text, err, perr)
+			if ferr == nil || ferr.Error() != err.Error() {
+				t.Fatalf("%q: %v and %v", text, err, ferr)
 			}
-		case perr == nil:
-			if pid != id || !parser.Valid(text) {
-				t.Fatalf("%q: %v and %v", text, id, pid)
+		case ferr == nil:
+			if fid != id {
+				t.Fatalf("%q: %v and %v", text, id, fid)
 			}
 		default:
-			constraint, ok := perr.(*uuids.ConstraintError)
-			if !ok || constraint.Constraint == "" || pid != (uuid.UUID{}) || parser.Valid(text) {
-				t.Fatalf("%q: %v", text, perr)
+			constraint, ok := ferr.(*uuids.ConstraintError)
+			if !ok || constraint.Constraint == "" || fid != (uuid.UUID{}) {
+				t.Fatalf("%q: %v", text, ferr)
+			}
+			// The UUID the options refuse is refused when it is written, for the same option.
+			if _, werr := format.Append(nil, id); !reflect.DeepEqual(werr, ferr) || format.Writable(id) {
+				t.Fatalf("%q: the write of the UUID refused: %v", text, werr)
 			}
 		}
+		checkForms(t, format, text, fid, ferr)
 	})
 }

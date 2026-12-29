@@ -3,6 +3,57 @@
 What each version of `ltr8.io/uuid` changed. Its `MAJOR.MINOR` is the project's, the same in every
 port; its patch is this port's own.
 
+## Unreleased
+
+The parser becomes a format, which reads and writes a UUID under one set of options, for
+ltr8-io/ltr8-io-standards#99, as the Java port's `UuidFormat` does. Against 1.0.0 it removes
+released names; each break is listed here.
+
+What a caller of 1.0.0 loses:
+
+- `Parse` and `Valid`; `NewParser`, `Parser` with its `Parse` and `Valid`, and `ParserOptions`.
+
+What it gains:
+
+- `Format`, used as a `*Format`: one immutable value that reads a UUID's text and writes one, made
+  by `NewFormat` from `Options`: `Variants`, `Versions`, and `ReadRefusal` and `WriteRefusal`.
+  `Standard` is the format of no option. `Variants()` and `Versions()` answer the sets that hold in
+  a format, in a slice of their own.
+- Its reads, each of a `string`, a range of one and a range of a `[]byte`: `Parse`, `ParseRange`
+  and `ParseBytes`; `TryParse` and its two, which answer `false` and make no error where the read
+  refuses; `ParseString` and its two, which answer the text as given, judged as `Parse` judges it,
+  and `TryParseString` and its two; and `Valid`, `ValidRange` and `ValidBytes`. An index of a range
+  counts from the start of the text given. A read of octets judges them where they are.
+- `ParseValue`, `ParseValueRange` and `ParseValueBytes`, and a `TryParseValue` of each: a value of
+  the caller's made of the UUID's two halves, as `uint64`, by a function called only once the text
+  and the options are judged.
+- Its writes, which append to a `[]byte`: `Append` of a `uuid.UUID`, `AppendHalves` of the two
+  halves and `AppendString` of a text, with `Writable`, `WritableHalves` and `WritableString`. A
+  UUID is written in lower case, and a text as it was given. What a format writes its read reads
+  back as the same UUID, and what its read would refuse of the text it would write the write
+  refuses alike. A refused write answers the destination as it was.
+- `ReadRefusal` and `WriteRefusal`, interfaces whose methods make the error a refused read or write
+  returns, each handed the format: a read's `Syntax` and `Constraint` the very string the read was
+  given and its range, a write's the text written, and each `Constraint` the option, the UUID's
+  variant and the four bits of its version field. A nil one is the library's errors. A refusal
+  that answers a nil error panics.
+
+What it must change:
+
+- Each removed call becomes a call on a format, and the README's table, From 1.0.0, gives the one
+  for each. The format beside an error of `NewFormat` is nil, where the `Parser` beside one was the
+  zero one, which admitted every UUID. The zero `Format` panics where it is used.
+- A read of a range is `ParseRange` or `ParseBytes`, whose index counts from the start of the text
+  given, where an index of a slice counted from the slice's start.
+- A `*SyntaxError` of a read of a range for `ReasonLength` states the length of the range in code
+  points, and its index in the text given. A `*SyntaxError` that a caller makes states its length
+  from its index, as 1.0.0's did.
+- `ConstraintError` and `ParserError` are the refusals of a write as well as of a read, under
+  their names of 1.0.0.
+
+No answer of a read changed: every text is read or refused as 1.0.0 read or refused it, for the
+same reason at the same index.
+
 ## 1.0.0 - 2026-12-17
 
 The first release: RFC 9562's UUID for Go. It reads, writes and inspects a UUID, and makes none
