@@ -362,6 +362,7 @@ go mod tidy -diff
 go vet ./...
 go test ./...
 go test -run '^$' -fuzz FuzzParse -fuzztime 30s -fuzzminimizetime 10x .
+go test -race -run 'TestAFormatIsSafeForConcurrentUse' .
 GOARCH=386 go test ./...         # where an int has 32 bits; it runs on x86 alone
 ```
 

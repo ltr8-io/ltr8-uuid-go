@@ -50,6 +50,7 @@ go mod tidy -diff
 go vet ./...
 go test ./...
 go test -run '^$' -fuzz FuzzParse -fuzztime 30s -fuzzminimizetime 10x .
+go test -race -run 'TestAFormatIsSafeForConcurrentUse' .
 GOARCH=386 go test ./...           # where an int has 32 bits; it runs on x86 alone
 ```
 
@@ -142,8 +143,10 @@ Each is easy to break silently; the test that holds it is named.
   changes no reason or index, and a refusal over a long text costs one allocation, and a count of
   its code points by ltr8-unicode-units
   (`TestTheScanReadsNoMoreThan36Bytes`, `TestNothingPastThe36thByteChangesAnAnswer`,
-  `TestARefusalOverALongTextAllocatesOnce`). A check, a quiet read and a caller's refusal count
-  nothing, which memory that faults past the 36th byte holds (`TestNoReadLooksPast36Bytes`).
+  `TestARefusalOverALongTextAllocatesOnce`). A check, a quiet read and a caller's refusal of a read
+  of a string read nothing past the 36th byte, which memory that faults past it holds
+  (`TestNoReadLooksPast36Bytes`). A caller's refusal of a read of octets is handed a copy of them
+  to the range's end.
 - **The read is held to a second reading**, apart from the library: regular expressions of the
   form's prefixes, and the fields read from the digits of the text in `math/big`. Random texts and
   options, the edges of each field, and `FuzzParse` ask both
@@ -168,19 +171,19 @@ Each is easy to break silently; the test that holds it is named.
   either is found: lower case, and the octets as unsigned numbers (`TestTheHostsOwnAnswers`).
 - **Octets of any number but 16 are refused**, and none is dropped (`TestOctetsOfAnotherNumber`).
 - **An option that is `nil` is not set, and one that is empty is refused.** A variant that is none
-of the four, a version outside 0 to 15, and versions beside variants without `IETF` are refused
-(`TestOptions`, which compares each message whole, and `TestAVersionOfAnotherWidth`). The format
-beside an error is nil (`TestOptions`). A list is a set (`TestAListIsASet`), of any length with
-repeats (`TestOptions`). Each option admits what it lists, alone (`TestEachOptionOnItsOwn`), and the
-variants are judged first (`TestWhichOptionRefuses`).
+  of the four, a version outside 0 to 15, and versions beside variants without `IETF` are refused
+  (`TestOptions`, which compares each message whole, and `TestAVersionOfAnotherWidth`). The format
+  beside an error is nil (`TestOptions`). A list is a set (`TestAListIsASet`), of any length with
+  repeats (`TestOptions`). Each option admits what it lists, alone (`TestEachOptionOnItsOwn`), and
+  the variants are judged first (`TestWhichOptionRefuses`).
 - **A format keeps none of the caller's slices, and changes none** (`TestAFormatKeepsNoSlice`). Its
   accessors answer the sets that hold in it, in a slice of their own, and a format made again of
   them reads and writes as it does (`TestTheAccessors`).
 - **Every form of a read answers as `Parse` does**: of a range and of octets inside a larger text,
-quietly, by a value function and as the text given, and `AppendString` and every check with it, over
-the suite, the random texts and options, and `FuzzParse` (`checkForms`, of
-`TestRandomTextsAgainstASecondReading`, `TestRandomOptionsAgainstASecondReading` and `FuzzParse`,
-and `TestHub`).
+  quietly, by a value function and as the text given, and `AppendString` and every check with it,
+  over the suite, the random texts and options, and `FuzzParse` (`checkForms`, of
+  `TestRandomTextsAgainstASecondReading`, `TestRandomOptionsAgainstASecondReading` and `FuzzParse`,
+  and `TestHub`).
 - **The write rule**: what a format writes, in lower case, its read reads back as the same UUID,
   and what its read refuses of the text it would write the write refuses alike
   (`TestTheWriteRule`, `TestWritesUnderOptionsAgainstASecondReading`, `TestHub`). A refused write
