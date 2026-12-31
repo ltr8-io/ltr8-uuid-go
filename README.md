@@ -17,7 +17,7 @@ https://ltr8.io/uuid/go, and the documentation of the ltr8 libraries is publishe
 https://ltr8.io.
 
 ```
-go get ltr8.io/uuid@v1.0.0
+go get ltr8.io/uuid@v1.1.0
 ```
 
 ## Use
