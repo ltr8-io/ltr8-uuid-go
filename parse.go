@@ -8,24 +8,63 @@ import (
 	units "ltr8.io/unicode-units"
 )
 
-// textLength is the length of RFC 9562's text, which bounds how much of any text is read.
-const textLength = 36
+// textLength is the length of RFC 9562's text, and maxLength that of the longest form, the braced,
+// which bounds how much of any text is read.
+const (
+	textLength = 36
+	maxLength  = 38
+)
+
+// A layout is a form's text place by place: its length, and at each place the one character it
+// takes, or 0 where it takes a digit.
+type layout struct {
+	form   Form
+	size   int
+	places [maxLength]byte
+}
+
+// layouts are the forms' layouts, by the Form.
+var layouts = [...]layout{
+	FormHyphenated: newLayout(FormHyphenated),
+	FormCompact:    newLayout(FormCompact),
+	FormBraced:     newLayout(FormBraced),
+}
+
+func newLayout(form Form) layout {
+	l := layout{form: form}
+	hyphens, braces := form != FormCompact, form == FormBraced
+	if braces {
+		l.places[l.size] = '{'
+		l.size++
+	}
+	for group, digits := range [...]int{8, 4, 4, 4, 12} {
+		if hyphens && group > 0 {
+			l.places[l.size] = '-'
+			l.size++
+		}
+		l.size += digits
+	}
+	if braces {
+		l.places[l.size] = '}'
+		l.size++
+	}
+	return l
+}
 
 // A text is what a read judges: a string, or octets judged where they are. Each octet is judged
 // alone, so the two are read alike.
 type text interface{ string | []byte }
 
-// scan reads text, and answers the UUID or the reason and the index of the refusal. It reads at
-// most the first 36 bytes and the length of the text, so a long text costs no more than a short
-// one, and it allocates nothing.
-func scan[T text](text T) (id uuid.UUID, reason Reason, index int) {
-	n := min(len(text), textLength)
+// scan reads text in the form of l, and answers the UUID or the reason and the index of the
+// refusal. It reads at most the first l.size bytes and the length of the text, so a long text costs
+// no more than a short one, and it allocates nothing.
+func scan[T text](text T, l *layout) (id uuid.UUID, reason Reason, index int) {
+	n := min(len(text), l.size)
 	digit := 0 // The digits read, which are two to an octet.
 	for i := range n {
 		c := text[i]
-		switch i {
-		case 8, 13, 18, 23:
-			if c != '-' {
+		if want := l.places[i]; want != 0 {
+			if c != want {
 				return uuid.UUID{}, ReasonSeparator, i
 			}
 			continue
@@ -44,7 +83,7 @@ func scan[T text](text T) (id uuid.UUID, reason Reason, index int) {
 		id[digit/2] |= v << (4 * uint(1-digit%2))
 		digit++
 	}
-	if len(text) != textLength {
+	if len(text) != l.size {
 		return uuid.UUID{}, ReasonLength, n
 	}
 	return id, "", 0
@@ -79,15 +118,19 @@ func stringOf[T text](text T) string {
 	return string(any(text).([]byte))
 }
 
-// syntaxError is the library's refusal of text, the part read, for the reason at index into it;
-// from is where the part starts in the text given, which the index counts from. A text refused for
-// its length is counted in code points, by ltr8-unicode-units, for the error to state.
-func syntaxError[T text](text T, from int, reason Reason, index int) *SyntaxError {
-	e := &SyntaxError{Reason: reason, Index: from + index}
-	if reason == ReasonLength {
+// syntaxError is the library's refusal of text, the part read in the form of l, for the reason at
+// index into it; from is where the part starts in the text given, which the index counts from. A
+// text refused for its length is counted in code points, by ltr8-unicode-units, for the error to
+// state.
+func syntaxError[T text](text T, l *layout, from int, reason Reason, index int) *SyntaxError {
+	e := &SyntaxError{Reason: reason, Index: from + index, form: l.form}
+	switch reason {
+	case ReasonLength:
 		// Every byte before the end of a short text is ASCII, so a short text is its own count,
 		// and a long one is counted, one for each ill-formed subpart.
 		e.length, e.counted = codePoints(text), true
+	case ReasonSeparator:
+		e.opening, e.closing = l.places[index] == '{', l.places[index] == '}'
 	}
 	return e
 }

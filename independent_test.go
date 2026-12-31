@@ -16,40 +16,78 @@ import (
 	uuids "ltr8.io/uuid"
 )
 
-// This file reads RFC 9562 a second way, apart from the library: the text by regular expressions
-// of its prefixes and not by a scan, and the fields of the UUID from the digits of the text and not
-// from its octets, in math/big. Neither shares a line with the library, so a mistake in one shows
-// as a difference from the other.
+// This file reads RFC 9562 a second way, apart from the library: the text of each form by regular
+// expressions of its prefixes and not by a scan, and the fields of the UUID from the digits of the
+// text and not from its octets, in math/big. Neither shares a line with the library, so a mistake
+// in one shows as a difference from the other.
 
-const form = "hhhhhhhh-hhhh-hhhh-hhhh-hhhhhhhhhhhh"
+// layoutOf is each form's text, h a hexadecimal digit: RFC 9562 section 4 writes the groups as 8,
+// 4, 4, 4 and 12 digits parted by hyphens; the compact form is its digits alone, and the braced
+// its text inside braces, as the hub's README writes them.
+var layoutOf = map[uuids.Form]string{
+	uuids.FormHyphenated: "hhhhhhhh-hhhh-hhhh-hhhh-hhhhhhhhhhhh",
+	uuids.FormCompact:    "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+	uuids.FormBraced:     "{hhhhhhhh-hhhh-hhhh-hhhh-hhhhhhhhhhhh}",
+}
 
-// prefixes[k] matches exactly the first k characters of the form. RFC 9562 section 4 writes the
-// groups as 8, 4, 4, 4 and 12 hexadecimal digits parted by hyphens.
-var prefixes = func() (all [len(form) + 1]*regexp.Regexp) {
-	for k := range all {
-		pattern := strings.NewReplacer("h", "[0-9a-fA-F]").Replace(form[:k])
-		all[k] = regexp.MustCompile("^" + pattern + "$")
+// prefixes[form][k] matches exactly the first k characters of the form.
+var prefixes = func() map[uuids.Form][]*regexp.Regexp {
+	all := map[uuids.Form][]*regexp.Regexp{}
+	for form, layout := range layoutOf {
+		for k := range len(layout) + 1 {
+			var pattern strings.Builder
+			for _, c := range layout[:k] {
+				if c == 'h' {
+					pattern.WriteString("[0-9a-fA-F]")
+				} else {
+					pattern.WriteString(regexp.QuoteMeta(string(c)))
+				}
+			}
+			all[form] = append(all[form], regexp.MustCompile("^"+pattern.String()+"$"))
+		}
 	}
 	return all
 }()
 
-// another is the second reading of a text's form: the digits without hyphens where it is a UUID's,
-// and else the reason and the index of the first fault.
+// formats are the standard format of each form, and spellings the text each writes of a UUID, in
+// the order of the forms.
+var formats = []*uuids.Format{uuids.Standard, uuids.StandardCompact, uuids.StandardBraced}
+
+// spelling is the text of id in the form, apart from the library's write: the host's own text,
+// its hyphens taken out of the compact form and braces put around it for the braced.
+func spelling(form uuids.Form, id uuid.UUID) string {
+	switch form {
+	case uuids.FormCompact:
+		return hex.EncodeToString(id[:])
+	case uuids.FormBraced:
+		return "{" + id.String() + "}"
+	}
+	return id.String()
+}
+
+// another is the second reading of a text of RFC 9562's form.
 func another(text string) (digits, reason string, index int) {
-	limit := min(len(text), len(form))
+	return anotherIn(uuids.FormHyphenated, text)
+}
+
+// anotherIn is the second reading of a text in a form: the digits alone where it is a UUID's, and
+// else the reason and the index of the first fault.
+func anotherIn(form uuids.Form, text string) (digits, reason string, index int) {
+	layout := layoutOf[form]
+	limit := min(len(text), len(layout))
 	k := 0
-	for k < limit && prefixes[k+1].MatchString(text[:k+1]) {
+	for k < limit && prefixes[form][k+1].MatchString(text[:k+1]) {
 		k++
 	}
 	switch {
-	case k < limit && form[k] == '-':
+	case k < limit && layout[k] != 'h':
 		return "", "SEPARATOR", k
 	case k < limit:
 		return "", "DIGIT", k
-	case len(text) != len(form):
+	case len(text) != len(layout):
 		return "", "LENGTH", limit
 	}
-	return strings.ReplaceAll(strings.ToLower(text), "-", ""), "", 0
+	return strings.NewReplacer("-", "", "{", "", "}", "").Replace(strings.ToLower(text)), "", 0
 }
 
 // A field read from the digits of the text, in the layout of RFC 9562 sections 5.1, 5.6 and 5.7.
@@ -116,32 +154,40 @@ func instantOf(t time.Time) *big.Int {
 	return n.Add(n, big.NewInt(int64(t.Nanosecond())))
 }
 
-// checkText holds the library to the second reading of one text.
+// checkText holds the standard format of each form to the second reading of one text.
 func checkText(t *testing.T, text string) {
 	t.Helper()
-	digits, reason, index := another(text)
-	id, err := uuids.Standard.Parse(text)
+	for _, f := range formats {
+		checkTextIn(t, f, text)
+	}
+}
+
+// checkTextIn holds a format of no option but its form to the second reading of one text.
+func checkTextIn(t *testing.T, f *uuids.Format, text string) {
+	t.Helper()
+	digits, reason, index := anotherIn(f.Form(), text)
+	id, err := f.Parse(text)
 	if reason != "" {
 		refusal, ok := err.(*uuids.SyntaxError)
 		if !ok || string(refusal.Reason) != reason || refusal.Index != index || id != (uuid.UUID{}) {
-			t.Fatalf("%q: got %v, %v, want %s at %d", text, id, err, reason, index)
+			t.Fatalf("form %d, %q: got %v, %v, want %s at %d", f.Form(), text, id, err, reason, index)
 		}
-		if uuids.Standard.Valid(text) {
-			t.Fatalf("%q: Valid", text)
+		if f.Valid(text) {
+			t.Fatalf("form %d, %q: Valid", f.Form(), text)
 		}
-		checkForms(t, uuids.Standard, text, id, err)
+		checkForms(t, f, text, id, err)
 		return
 	}
-	if err != nil || !uuids.Standard.Valid(text) {
-		t.Fatalf("%q: refused: %v", text, err)
+	if err != nil || !f.Valid(text) {
+		t.Fatalf("form %d, %q: refused: %v", f.Form(), text, err)
 	}
 	if got := hex.EncodeToString(id[:]); got != digits {
-		t.Fatalf("%q: octets %s, want %s", text, got, digits)
+		t.Fatalf("form %d, %q: octets %s, want %s", f.Form(), text, got, digits)
 	}
-	if id.String() != strings.ToLower(text) {
-		t.Fatalf("%q: written %s", text, id)
+	if spelling(f.Form(), id) != strings.ToLower(text) {
+		t.Fatalf("form %d, %q: written %s", f.Form(), text, spelling(f.Form(), id))
 	}
-	checkForms(t, uuids.Standard, text, id, err)
+	checkForms(t, f, text, id, err)
 	checkFields(t, text, id, readFields(digits))
 }
 
@@ -191,7 +237,10 @@ func randomUUID(r *rand.Rand) uuid.UUID {
 	return id
 }
 
-func randomText(r *rand.Rand) string {
+func randomText(r *rand.Rand) string { return randomTextIn(r, uuids.FormHyphenated) }
+
+// randomTextIn is a text near one of the form: a UUID's text in it, as it is or changed.
+func randomTextIn(r *rand.Rand, form uuids.Form) string {
 	if r.IntN(10) == 0 {
 		var b strings.Builder
 		for range r.IntN(41) {
@@ -199,7 +248,7 @@ func randomText(r *rand.Rand) string {
 		}
 		return b.String()
 	}
-	text := randomUUID(r).String()
+	text := spelling(form, randomUUID(r))
 	if r.IntN(2) == 0 {
 		text = strings.ToUpper(text)
 	}
@@ -240,6 +289,24 @@ func TestRandomTextsAgainstASecondReading(t *testing.T) {
 	}
 }
 
+// Texts near the compact and the braced forms, each asked of the standard format of every form.
+func TestRandomTextsOfEachFormAgainstASecondReading(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 9562))
+	for _, form := range []uuids.Form{uuids.FormCompact, uuids.FormBraced} {
+		accepted := 0
+		for range 100000 {
+			text := randomTextIn(r, form)
+			checkText(t, text)
+			if formats[form].Valid(text) {
+				accepted++
+			}
+		}
+		if accepted < 15000 {
+			t.Errorf("form %d: %d of the texts are a UUID's", form, accepted)
+		}
+	}
+}
+
 // The second reading and the library agree where the field is a boundary of the RFC's layout.
 func TestFieldsAtTheEdgesAgainstASecondReading(t *testing.T) {
 	for _, version := range "1678" {
@@ -249,7 +316,10 @@ func TestFieldsAtTheEdgesAgainstASecondReading(t *testing.T) {
 			"00000000-0000-%c001-8000-000000000000", "80000000-8000-%c800-8000-000000000000",
 			"7fffffff-7fff-%c7ff-8000-000000000000", "00000000-0000-%c000-8000-0000ffffffff",
 		} {
-			checkText(t, fmt.Sprintf(edge, version))
+			text := fmt.Sprintf(edge, version)
+			checkText(t, text)
+			checkText(t, strings.ReplaceAll(text, "-", ""))
+			checkText(t, "{"+text+"}")
 		}
 	}
 }
@@ -262,7 +332,7 @@ func TestRandomOptionsAgainstASecondReading(t *testing.T) {
 		uuids.VariantMicrosoftCompatible, uuids.VariantReservedFuture}
 	built, refused := 0, 0
 	for range 20000 {
-		var options uuids.Options
+		options := uuids.Options{Form: uuids.Form(r.IntN(3))}
 		var variants map[string]bool
 		var versions map[int]bool
 		if r.IntN(3) > 0 {
@@ -292,7 +362,7 @@ func TestRandomOptionsAgainstASecondReading(t *testing.T) {
 		built++
 		for range 5 {
 			id := randomUUID(r)
-			text := id.String()
+			text := spelling(options.Form, id)
 			if r.IntN(2) == 0 {
 				text = strings.ToUpper(text)
 			}
@@ -346,7 +416,7 @@ func checkWrite(t *testing.T, f *uuids.Format, id uuid.UUID, want string) {
 			}
 			continue
 		}
-		if err != nil || string(written) != "x"+id.String() {
+		if err != nil || string(written) != "x"+spelling(f.Form(), id) {
 			t.Fatalf("%s of %v: %q, %v", name, id, written, err)
 		}
 		if back, err := f.Parse(string(written[1:])); err != nil || back != id {
@@ -380,50 +450,52 @@ func TestWritesUnderOptionsAgainstASecondReading(t *testing.T) {
 	}
 	ids = append(ids, uuid.Nil(), uuid.Max())
 	written, refused := 0, 0
-	for variantBits := range 17 { // 16 is the option unset.
-		for _, versionList := range versionSets {
-			var options uuids.Options
-			var variants map[string]bool
-			if variantBits < 16 {
-				options.Variants, variants = []uuids.Variant{}, map[string]bool{}
-				for i, name := range names {
-					if variantBits>>i&1 == 1 {
-						options.Variants, variants[string(name)] = append(options.Variants, name), true
+	for _, form := range []uuids.Form{uuids.FormHyphenated, uuids.FormCompact, uuids.FormBraced} {
+		for variantBits := range 17 { // 16 is the option unset.
+			for _, versionList := range versionSets {
+				options := uuids.Options{Form: form}
+				var variants map[string]bool
+				if variantBits < 16 {
+					options.Variants, variants = []uuids.Variant{}, map[string]bool{}
+					for i, name := range names {
+						if variantBits>>i&1 == 1 {
+							options.Variants, variants[string(name)] = append(options.Variants, name), true
+						}
+					}
+					if variantBits == 3 { // A set out of Table 1's order, and one that names a variant twice.
+						options.Variants = []uuids.Variant{names[1], names[0], names[1]}
 					}
 				}
-				if variantBits == 3 { // A set out of Table 1's order, and one that names a variant twice.
-					options.Variants = []uuids.Variant{names[1], names[0], names[1]}
+				var versions map[int]bool
+				if versionList != nil {
+					options.Versions, versions = versionList, map[int]bool{}
+					for _, v := range versionList {
+						versions[v] = true
+					}
 				}
-			}
-			var versions map[int]bool
-			if versionList != nil {
-				options.Versions, versions = versionList, map[int]bool{}
-				for _, v := range versionList {
-					versions[v] = true
+				format, err := uuids.NewFormat(options)
+				if variantBits == 0 || versions != nil && variants != nil && !variants["IETF"] {
+					if err == nil {
+						t.Fatalf("%+v makes a format", options)
+					}
+					continue
 				}
-			}
-			format, err := uuids.NewFormat(options)
-			if variantBits == 0 || versions != nil && variants != nil && !variants["IETF"] {
-				if err == nil {
-					t.Fatalf("%+v makes a format", options)
+				if err != nil {
+					t.Fatalf("%+v: %v", options, err)
 				}
-				continue
-			}
-			if err != nil {
-				t.Fatalf("%+v: %v", options, err)
-			}
-			for _, id := range ids {
-				want := wantConstraint(id, variants, versions)
-				checkWrite(t, format, id, want)
-				if want == "" {
-					written++
-				} else {
-					refused++
+				for _, id := range ids {
+					want := wantConstraint(id, variants, versions)
+					checkWrite(t, format, id, want)
+					if want == "" {
+						written++
+					} else {
+						refused++
+					}
 				}
 			}
 		}
 	}
-	if written < 3000 || refused < 10000 {
+	if written < 9000 || refused < 30000 {
 		t.Errorf("%d written and %d refused", written, refused)
 	}
 }

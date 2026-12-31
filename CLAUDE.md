@@ -1,14 +1,16 @@
 # ltr8-uuid-go — RFC 9562 UUIDs
 
-A Go package, `uuids`, that reads, writes and inspects a UUID: RFC 9562's one text, its variant, its
-version and its time. It makes no UUID.
+A Go package, `uuids`, that reads, writes and inspects a UUID: RFC 9562's text, or by a format's
+form the 32 digits alone or that text inside braces, its variant, its version and its time. It
+makes no UUID.
 
-`parse.go` holds the scan of the text, of a `string` and of a `[]byte` alike, and the read of
-octets, `format.go` the options, the format with its reads and writes, and the caller's refusals,
-`errors.go` the library's refusals, and `inspect.go` the variant, the version and the time. It has
-no dependency but ltr8-unicode-units, for the count of code points in a refusal's message: a UUID is
-the standard library's `uuid.UUID`, which came with Go 1.27, and the package never delegates a read
-of text to the standard library's `uuid.Parse`, which reads more than RFC 9562's text.
+`parse.go` holds the layout of each form and the scan of the text in it, of a `string` and of a
+`[]byte` alike, and the read of octets, `format.go` the forms, the options, the format with its
+reads and writes, and the caller's refusals, `errors.go` the library's refusals, and `inspect.go`
+the variant, the version and the time. It has no dependency but ltr8-unicode-units, for the count of
+code points in a refusal's message: a UUID is the standard library's `uuid.UUID`, which came with Go
+1.27, and the package never delegates a read of text to the standard library's `uuid.Parse`, which
+reads more than RFC 9562's text.
 
 `README.md` is the account a consumer reads.
 
@@ -206,24 +208,36 @@ Each is easy to break silently; the test that holds it is named.
   `TestAnAccessorOfFieldsIsCountedAndASetAsideNamesATest`). Each check of the suite's files and of
   its README, and each statement of the adapter, planted wrong in the made-up hub, is found
   (`TestEachFaultOfTheMadeUpSuiteIsFound`, `TestEachStatementOfTheMadeUpAdapterIsHeld`).
-- **One text is read**, RFC 9562's of 36 characters, and no other: no braces, no `urn:uuid:`, no
-  form without hyphens, no space. The standard library's `uuid.Parse` reads those, so it is never
-  called (`TestOtherFormsAreRefused`, `TestTheHostReadsWhatThisRefuses`).
+- **A format reads one text, its form's, and no other**: RFC 9562's of 36 characters where no
+  form is given, with no braces, no `urn:uuid:`, no form without hyphens, no space; the 32 digits
+  alone of `FormCompact`; and the 36 characters inside braces of `FormBraced`. The standard
+  library's `uuid.Parse` reads all of them and more, so it is never called
+  (`TestOtherFormsAreRefused`, `TestTheHostReadsWhatThisRefuses`,
+  `TestEachFormRefusesAsTheHubStates`). The layouts are the forms' (`TestTheLayoutsAreTheForms`).
+- **The format of no form is that of `FormHyphenated`**, and answers every read, check and write as
+  `Standard` does (`TestTheFormatOfNoFormIsHyphenated`). A `Form` that is none of the three is
+  refused when the format is made, judged first (`TestAFormThatIsNoneIsRefused`). The accessor
+  answers the form in force (`TestTheFormAccessor`). The value is the same UUID under every form,
+  and its own text is the host's (`TestTheValueIsTheSameUnderEveryForm`).
 - **A digit is ASCII** (`TestDigitsAreASCII`).
 - **The characters are judged before the length**, and an index counts bytes, every one before it
-  ASCII (`TestCharactersAreJudgedBeforeTheLength`, `TestAnIndexCountsBytes`).
-- **At most 36 bytes of a text are read to judge it**: what follows the 36th, of any length,
-  changes no reason or index, and a refusal over a long text costs one allocation, and a count of
-  its code points by ltr8-unicode-units
-  (`TestTheScanReadsNoMoreThan36Bytes`, `TestNothingPastThe36thByteChangesAnAnswer`,
-  `TestARefusalOverALongTextAllocatesOnce`). A check, a quiet read and a caller's refusal of a read
-  of a string read nothing past the 36th byte, which memory that faults past it holds
-  (`TestNoReadLooksPast36Bytes`). A caller's refusal of a read of octets is handed a copy of them
-  to the range's end.
-- **The read is held to a second reading**, apart from the library: regular expressions of the
-  form's prefixes, and the fields read from the digits of the text in `math/big`. Random texts and
-  options, the edges of each field, and `FuzzParse` ask both
-  (`TestRandomTextsAgainstASecondReading`, `TestFieldsAtTheEdgesAgainstASecondReading`,
+  ASCII (`TestCharactersAreJudgedBeforeTheLength`, `TestAnIndexCountsBytes`). A ranged read's
+  index counts from the start of the whole text under every form
+  (`TestARangedReadOfEachFormCountsFromTheWholeText`).
+- **At most the form's length of a text is read to judge it**, 36, 32 or 38 bytes: what follows,
+  of any length, changes no reason or index, and a refusal over a long text costs one allocation,
+  and a count of its code points by ltr8-unicode-units
+  (`TestTheScanReadsNoMoreThan36Bytes`, `TestTheScanOfEachFormReadsNoMoreThanItsLength`,
+  `TestNothingPastThe36thByteChangesAnAnswer`, `TestARefusalOverALongTextAllocatesOnce`). A check,
+  a quiet read and a caller's refusal of a read of a string read nothing past the form's length,
+  which memory that faults past it holds (`TestNoReadLooksPast36Bytes`,
+  `TestNoReadOfAFormLooksPastItsLength`). A caller's refusal of a read of octets is handed a copy of
+  them to the range's end.
+- **The read is held to a second reading**, apart from the library: regular expressions of each
+  form's prefixes, and the fields read from the digits of the text in `math/big`. Random texts of
+  each form and options, the edges of each field, and `FuzzParse`, which draws the form too, ask
+  both of the standard format of every form (`TestRandomTextsAgainstASecondReading`,
+  `TestRandomTextsOfEachFormAgainstASecondReading`, `TestFieldsAtTheEdgesAgainstASecondReading`,
   `TestRandomOptionsAgainstASecondReading`).
 - **A message is compared whole**, and quotes none of the text (`TestMessages`). **A refusal holds
   nothing of the input**: a field is a reason, an index, a count or an option, and an error and its
@@ -231,7 +245,8 @@ Each is easy to break silently; the test that holds it is named.
   each ill-formed subpart one (`TestMessages`).
 - **No read or write allocates but the error of a refusal**, the string a read of octets answers,
   and the text a caller's refusal of a write of a value is handed; a check and a quiet read make
-  nothing (`TestNoReadAllocatesWhereItNeedNot`).
+  nothing, under every form (`TestNoReadAllocatesWhereItNeedNot`). The write of RFC 9562's text is
+  apart from the others', so that it is inlined.
 - **The variant is the leading bits of the ninth octet**, the Nil UUID's first (`TestVariants`).
 - **The version is answered in the IETF variant alone**, as the field holds it, 0 and 9 to 15
   among them (`TestTheVersionIsOfTheIETFVariantAlone`).
@@ -257,7 +272,8 @@ Each is easy to break silently; the test that holds it is named.
   over the suite, the random texts and options, and `FuzzParse` (`checkForms`, of
   `TestRandomTextsAgainstASecondReading`, `TestRandomOptionsAgainstASecondReading` and `FuzzParse`,
   and `TestTheSuitePasses`).
-- **The write rule**: what a format writes, in lower case, its read reads back as the same UUID,
+- **The write rule**: what a format writes, in its form and in lower case, its read reads back as
+  the same UUID,
   and what its read refuses of the text it would write the write refuses alike
   (`TestTheWriteRule`, `TestWritesUnderOptionsAgainstASecondReading`, `TestTheSuitePasses`). A
   refused write answers `dst` as it was and writes nothing past its length, and one that succeeds
@@ -265,7 +281,8 @@ Each is easy to break silently; the test that holds it is named.
 - **A caller's refusal is handed what its interface says**, the very string of a read of a string
   and a copy of the octets to the range's end, the variant and the version bits of the UUID, and
   is called only where a read or a write refuses (`TestACallersRefusalIsHandedWhatItSays`,
-  `TestARefusalIsHandedTheVeryText`). One that answers nil panics
+  `TestACallersRefusalIsHandedWhatItSaysUnderEachForm`, `TestARefusalIsHandedTheVeryText`). A
+  write's refusal of a value is handed the form's text. One that answers nil panics
   (`TestARefusalThatAnswersNilPanics`), and a typed nil one is called as given
   (`TestATypedNilRefusalIsCalled`).
 - **A read of octets keeps no reference to them** (`TestAReadOfOctetsKeepsNoReference`).
@@ -277,7 +294,8 @@ Each is easy to break silently; the test that holds it is named.
 - **A field's type binds to one read and one write by signature** (`tie/tie_test.go`).
 - **A UUID and any one byte is refused for its length**
   (`TestAnyByteAfterAUUIDIsRefusedForTheLength`).
-- **`Standard` admits every UUID, and a `Format` cannot be compared with `==`**
+- **`Standard`, `StandardCompact` and `StandardBraced` admit every UUID, and a `Format` cannot be
+  compared with `==`**
   (`TestZeroValues`, `TestWhatCannotBeCompared`).
 - **The public surface is what `docs/surface.md` lists, and each name is documented**
   (`TestThePublicSurface`), by kind as well: the types are their own, an error is a pointer's, and

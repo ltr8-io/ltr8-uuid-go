@@ -158,6 +158,7 @@ func TestTheZeroFormatPanics(t *testing.T) {
 			"WritableString":      func() { _ = f.WritableString(sample) },
 			"Variants":            func() { _, _ = f.Variants() },
 			"Versions":            func() { _, _ = f.Versions() },
+			"Form":                func() { _ = f.Form() },
 		}
 	}
 	const message = "uuids: the zero Format reads and writes nothing; NewFormat makes one"

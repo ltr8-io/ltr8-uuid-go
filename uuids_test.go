@@ -169,26 +169,36 @@ func TestNothingPastThe36thByteChangesAnAnswer(t *testing.T) {
 // A refusal makes the one allocation of its error over a text of any length: a read that copied or
 // walked the text would make more, or cost more.
 func TestARefusalOverALongTextAllocatesOnce(t *testing.T) {
+	for _, form := range []uuids.Form{uuids.FormHyphenated, uuids.FormCompact, uuids.FormBraced} {
+		refusalsAllocateOnce(t, form)
+	}
+}
+
+// refusalsAllocateOnce holds the refusals of a long text to one allocation, under the form.
+func refusalsAllocateOnce(t *testing.T, form uuids.Form) {
+	t.Helper()
+	text := spelling(form, uuid.MustParse(sample))
+	standard := formats[form]
 	long := strings.Repeat("x", 1<<20)
-	uuidAndLong := sample + long
-	format, err := uuids.NewFormat(uuids.Options{Variants: []uuids.Variant{uuids.VariantNCSCompatible}})
+	uuidAndLong := text + long
+	format, err := uuids.NewFormat(uuids.Options{Form: form, Variants: []uuids.Variant{uuids.VariantNCSCompatible}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	octets := []byte(uuidAndLong)
 	for name, f := range map[string]func(){
-		"a long text of x":              func() { _, _ = uuids.Standard.Parse(long) },
-		"a UUID and a long text":        func() { _, _ = uuids.Standard.Parse(uuidAndLong) },
-		"the octets of a long text":     func() { _, _ = uuids.Standard.ParseBytes(octets, 0, len(octets)) },
-		"a range of a long text":        func() { _, _ = uuids.Standard.ParseRange(uuidAndLong, 0, 1<<19) },
-		"the text of a long text":       func() { _, _ = uuids.Standard.ParseString(uuidAndLong) },
-		"AppendString of a long text":   func() { _, _ = uuids.Standard.AppendString(nil, uuidAndLong) },
+		"a long text of x":              func() { _, _ = standard.Parse(long) },
+		"a UUID and a long text":        func() { _, _ = standard.Parse(uuidAndLong) },
+		"the octets of a long text":     func() { _, _ = standard.ParseBytes(octets, 0, len(octets)) },
+		"a range of a long text":        func() { _, _ = standard.ParseRange(uuidAndLong, 0, 1<<19) },
+		"the text of a long text":       func() { _, _ = standard.ParseString(uuidAndLong) },
+		"AppendString of a long text":   func() { _, _ = standard.AppendString(nil, uuidAndLong) },
 		"Format.Parse of a long text":   func() { _, _ = format.Parse(uuidAndLong) },
-		"Format.Parse of a constraint":  func() { _, _ = format.Parse(sample) },
+		"Format.Parse of a constraint":  func() { _, _ = format.Parse(text) },
 		"Format.Append of a constraint": func() { _, _ = format.Append(nil, uuid.MustParse(sample)) },
 	} {
 		if n := testing.AllocsPerRun(20, f); n != 1 {
-			t.Errorf("%s allocates %v times, want 1", name, n)
+			t.Errorf("form %d, %s allocates %v times, want 1", form, name, n)
 		}
 	}
 }
@@ -197,17 +207,29 @@ func TestARefusalOverALongTextAllocatesOnce(t *testing.T) {
 // caller's refusal of a write is handed; nothing else, a check and a quiet read least of all, of a
 // text read and of one refused.
 func TestNoReadAllocatesWhereItNeedNot(t *testing.T) {
+	for _, form := range []uuids.Form{uuids.FormHyphenated, uuids.FormCompact, uuids.FormBraced} {
+		readsAllocateNothing(t, form)
+	}
+}
+
+// readsAllocateNothing holds the reads and the writes of the form to what they allocate.
+func readsAllocateNothing(t *testing.T, form uuids.Form) {
+	t.Helper()
 	id := uuid.MustParse(sample)
-	format, err := uuids.NewFormat(uuids.Options{Variants: []uuids.Variant{uuids.VariantIETF}})
+	text := spelling(form, id)
+	n := len(text)
+	standard := formats[form]
+	format, err := uuids.NewFormat(uuids.Options{Form: form, Variants: []uuids.Variant{uuids.VariantIETF}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	held, err := uuids.NewFormat(uuids.Options{Versions: []int{4}, ReadRefusal: heldRead{}, WriteRefusal: heldWrite{}})
+	held, err := uuids.NewFormat(uuids.Options{Form: form, Versions: []int{4}, ReadRefusal: heldRead{}, WriteRefusal: heldWrite{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	octets := []byte(sample + "0")
-	nilUUID := "00000000-0000-0000-0000-000000000000"
+	longer := text + "0" // Made here, since a concatenation in a call allocates.
+	octets := []byte(longer)
+	nilUUID := spelling(form, uuid.Nil())
 	most, least := halvesOf(id)
 	dst := make([]byte, 0, 64)
 	value := func(most, least uint64) uint64 { return most ^ least }
@@ -215,22 +237,22 @@ func TestNoReadAllocatesWhereItNeedNot(t *testing.T) {
 		f    func()
 		want float64
 	}{
-		"Parse":                       {func() { _, _ = uuids.Standard.Parse(sample) }, 0},
-		"ParseRange":                  {func() { _, _ = uuids.Standard.ParseRange(sample+"0", 0, 36) }, 0},
-		"ParseBytes":                  {func() { _, _ = uuids.Standard.ParseBytes(octets, 0, 36) }, 0},
-		"ParseString":                 {func() { _, _ = uuids.Standard.ParseString(sample) }, 0},
-		"ParseStringRange":            {func() { _, _ = uuids.Standard.ParseStringRange(sample+"0", 0, 36) }, 0},
-		"ParseStringBytes":            {func() { _, _ = uuids.Standard.ParseStringBytes(octets, 0, 36) }, 1},
-		"ParseValueBytes":             {func() { _, _ = uuids.ParseValueBytes(uuids.Standard, octets, 0, 36, value) }, 0},
-		"Valid":                       {func() { uuids.Standard.Valid(sample) }, 0},
-		"Valid of a refusal":          {func() { uuids.Standard.Valid(sample + "0") }, 0},
-		"ValidBytes of a refusal":     {func() { uuids.Standard.ValidBytes(octets, 0, 37) }, 0},
-		"TryParse of a refusal":       {func() { _, _ = uuids.Standard.TryParse(sample + "0") }, 0},
-		"TryParseBytes of a refusal":  {func() { _, _ = uuids.Standard.TryParseBytes(octets, 0, 37) }, 0},
-		"TryParseString of a refusal": {func() { _, _ = uuids.Standard.TryParseString(sample[1:]) }, 0},
-		"TryParseValue of a refusal":  {func() { _, _ = uuids.TryParseValue(uuids.Standard, "x", value) }, 0},
-		"Format.Parse":                {func() { _, _ = format.Parse(sample) }, 0},
-		"Format.Valid":                {func() { format.Valid(sample) }, 0},
+		"Parse":                       {func() { _, _ = standard.Parse(text) }, 0},
+		"ParseRange":                  {func() { _, _ = standard.ParseRange(longer, 0, n) }, 0},
+		"ParseBytes":                  {func() { _, _ = standard.ParseBytes(octets, 0, n) }, 0},
+		"ParseString":                 {func() { _, _ = standard.ParseString(text) }, 0},
+		"ParseStringRange":            {func() { _, _ = standard.ParseStringRange(longer, 0, n) }, 0},
+		"ParseStringBytes":            {func() { _, _ = standard.ParseStringBytes(octets, 0, n) }, 1},
+		"ParseValueBytes":             {func() { _, _ = uuids.ParseValueBytes(standard, octets, 0, n, value) }, 0},
+		"Valid":                       {func() { standard.Valid(text) }, 0},
+		"Valid of a refusal":          {func() { standard.Valid(longer) }, 0},
+		"ValidBytes of a refusal":     {func() { standard.ValidBytes(octets, 0, n+1) }, 0},
+		"TryParse of a refusal":       {func() { _, _ = standard.TryParse(longer) }, 0},
+		"TryParseBytes of a refusal":  {func() { _, _ = standard.TryParseBytes(octets, 0, n+1) }, 0},
+		"TryParseString of a refusal": {func() { _, _ = standard.TryParseString(text[1:]) }, 0},
+		"TryParseValue of a refusal":  {func() { _, _ = uuids.TryParseValue(standard, "x", value) }, 0},
+		"Format.Parse":                {func() { _, _ = format.Parse(text) }, 0},
+		"Format.Valid":                {func() { format.Valid(text) }, 0},
 		"Format.Valid of a UUID the options refuse":    {func() { format.Valid(nilUUID) }, 0},
 		"Format.TryParse of a UUID the options refuse": {func() { _, _ = format.TryParse(nilUUID) }, 0},
 		"Writable":                        {func() { format.Writable(uuid.Nil()) }, 0},
@@ -238,11 +260,11 @@ func TestNoReadAllocatesWhereItNeedNot(t *testing.T) {
 		"WritableString":                  {func() { format.WritableString(nilUUID) }, 0},
 		"Append":                          {func() { _, _ = format.Append(dst, id) }, 0},
 		"AppendHalves":                    {func() { _, _ = format.AppendHalves(dst, most, least) }, 0},
-		"AppendString":                    {func() { _, _ = format.AppendString(dst, sample) }, 0},
-		"a held refusal of a read":        {func() { _, _ = held.Parse(sample + "0") }, 0},
-		"a held refusal of an option":     {func() { _, _ = held.Parse(sample) }, 0},
-		"a held refusal of octets":        {func() { _, _ = held.ParseBytes(octets, 0, 37) }, 1},
-		"a held refusal of AppendString":  {func() { _, _ = held.AppendString(dst, sample) }, 0},
+		"AppendString":                    {func() { _, _ = format.AppendString(dst, text) }, 0},
+		"a held refusal of a read":        {func() { _, _ = held.Parse(longer) }, 0},
+		"a held refusal of an option":     {func() { _, _ = held.Parse(text) }, 0},
+		"a held refusal of octets":        {func() { _, _ = held.ParseBytes(octets, 0, n+1) }, 1},
+		"a held refusal of AppendString":  {func() { _, _ = held.AppendString(dst, text) }, 0},
 		"a held refusal of Append":        {func() { _, _ = held.Append(dst, id) }, 1},
 		"the library's refusal of Append": {func() { _, _ = format.Append(dst, uuid.Nil()) }, 1},
 		"FromBytes":                       {func() { _, _ = uuids.FromBytes(id[:]) }, 0},
@@ -251,8 +273,8 @@ func TestNoReadAllocatesWhereItNeedNot(t *testing.T) {
 		"TimestampField":                  {func() { uuids.TimestampField(id) }, 0},
 		"TimeOf":                          {func() { uuids.TimeOf(id) }, 0},
 	} {
-		if n := testing.AllocsPerRun(100, tc.f); n != tc.want {
-			t.Errorf("%s allocates %v times, want %v", name, n, tc.want)
+		if got := testing.AllocsPerRun(100, tc.f); got != tc.want {
+			t.Errorf("form %d, %s allocates %v times, want %v", form, name, got, tc.want)
 		}
 	}
 }
@@ -269,23 +291,37 @@ func (heldRead) Constraint(string, int, int, *uuids.Format, uuids.Constraint, uu
 // both are safe to log: each field is an enumeration, an index or a count, and nothing else.
 func TestErrorsHoldNoText(t *testing.T) {
 	secret := "secret-1234-" + strings.Repeat("s", 40)
-	for _, text := range []string{secret, "{" + secret + "}", strings.ReplaceAll(sample, "-", "") + secret, secret[:5]} {
-		_, err := uuids.Standard.Parse(text)
-		if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "{") {
-			t.Errorf("%q: %v", text, err)
+	for _, f := range []*uuids.Format{uuids.Standard, uuids.StandardCompact, uuids.StandardBraced} {
+		for _, text := range []string{secret, "{" + secret + "}", "{" + sample + "}" + secret,
+			strings.ReplaceAll(sample, "-", "") + secret, secret[:5]} {
+			_, err := f.Parse(text)
+			if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "{") ||
+				strings.Contains(err.Error(), "}") {
+				t.Errorf("form %d, %q: %v", f.Form(), text, err)
+			}
 		}
 	}
 	for _, typ := range []reflect.Type{reflect.TypeFor[uuids.SyntaxError](), reflect.TypeFor[uuids.ConstraintError]()} {
 		for i := range typ.NumField() {
-			if kind := typ.Field(i).Type.Kind(); kind != reflect.String && kind != reflect.Int && kind != reflect.Bool {
-				t.Errorf("%v.%s is a %v: it may hold the text", typ, typ.Field(i).Name, kind)
+			// A Form is the library's enumeration, of the format that refused.
+			if field := typ.Field(i).Type; field != reflect.TypeFor[uuids.Form]() && field.Kind() != reflect.String &&
+				field.Kind() != reflect.Int && field.Kind() != reflect.Bool {
+				t.Errorf("%v.%s is a %v: it may hold the text", typ, typ.Field(i).Name, field.Kind())
 			}
 		}
 	}
-	// The length is stated by the message alone: no exported field holds it.
-	if typ := reflect.TypeFor[uuids.SyntaxError](); typ.NumField() != 4 || typ.Field(2).Name != "length" ||
-		typ.Field(2).IsExported() || typ.Field(3).Name != "counted" || typ.Field(3).IsExported() {
-		t.Errorf("a SyntaxError has %d fields, the last %s", typ.NumField(), typ.Field(typ.NumField()-1).Name)
+	// The length, the form and a brace are stated by the message alone: no exported field holds
+	// them.
+	typ := reflect.TypeFor[uuids.SyntaxError]()
+	var unexported []string
+	for i := 2; i < typ.NumField(); i++ {
+		if !typ.Field(i).IsExported() {
+			unexported = append(unexported, typ.Field(i).Name)
+		}
+	}
+	if want := []string{"length", "counted", "form", "opening", "closing"}; !slices.Equal(unexported, want) ||
+		typ.NumField() != 2+len(want) {
+		t.Errorf("a SyntaxError has %d fields, the unexported %v", typ.NumField(), unexported)
 	}
 	if typ := reflect.TypeFor[uuids.ConstraintError](); typ.NumField() != 1 {
 		t.Errorf("a ConstraintError has %d fields", typ.NumField())
@@ -758,6 +794,20 @@ func TestZeroValues(t *testing.T) {
 	}
 	if !reflect.DeepEqual(made, uuids.Standard) || made == uuids.Standard {
 		t.Error("a format made of no option is not Standard's equal, or is Standard itself")
+	}
+	// The standard formats of the other forms admit every UUID, each in its own form, and are the
+	// equals of those made of the form alone.
+	for _, f := range []*uuids.Format{uuids.StandardCompact, uuids.StandardBraced} {
+		for _, id := range []uuid.UUID{uuid.MustParse(sample), uuid.Nil(), uuid.Max()} {
+			text := spelling(f.Form(), id)
+			if got, err := f.Parse(text); err != nil || got != id || !f.Valid(text) || !f.Writable(id) {
+				t.Errorf("form %d refuses %q: %v", f.Form(), text, err)
+			}
+		}
+		again, err := uuids.NewFormat(uuids.Options{Form: f.Form()})
+		if err != nil || !reflect.DeepEqual(again, f) || again == f {
+			t.Errorf("a format made of the form %d alone is not its standard's equal: %v", f.Form(), err)
+		}
 	}
 	for _, s := range []string{(&uuids.SyntaxError{}).Error(), (&uuids.ConstraintError{}).Error()} {
 		if s == "" {

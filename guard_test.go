@@ -36,33 +36,46 @@ func fenced(t *testing.T, prefix string, n int) (string, []byte) {
 	return unsafe.String(&octets[0], len(octets)), octets
 }
 
-// At most 36 bytes of a text are read to judge it, and its length: a check, a quiet read and a
-// read whose caller's refusal answers an error it holds read nothing past them, so a text of any
-// length costs no more than one of 37 bytes. Every byte past the 36th here faults where it is
-// read, so a read past them is a failed test and no crash. Only the library's own error of a text
-// refused for its length counts the text whole, for its message, and that read is the guard's
-// proof.
-func TestNoReadLooksPast36Bytes(t *testing.T) {
+// At most 36 bytes of a text of RFC 9562's form are read to judge it, and its length: a check, a
+// quiet read and a read whose caller's refusal answers an error it holds read nothing past them,
+// so a text of any length costs no more than one of 37 bytes. Every byte past the 36th here faults
+// where it is read, so a read past them is a failed test and no crash. Only the library's own error
+// of a text refused for its length counts the text whole, for its message, and that read is the
+// guard's proof.
+func TestNoReadLooksPast36Bytes(t *testing.T) { noReadLooksPast(t, uuids.FormHyphenated) }
+
+// A read of the compact form reads no more than 32 bytes, and one of the braced no more than 38,
+// as a read of RFC 9562's text reads no more than 36.
+func TestNoReadOfAFormLooksPastItsLength(t *testing.T) {
+	noReadLooksPast(t, uuids.FormCompact)
+	noReadLooksPast(t, uuids.FormBraced)
+}
+
+func noReadLooksPast(t *testing.T, form uuids.Form) {
+	t.Helper()
 	debug.SetPanicOnFault(true)
 	t.Cleanup(func() { debug.SetPanicOnFault(false) })
-	held, err := uuids.NewFormat(uuids.Options{ReadRefusal: heldRead{}, WriteRefusal: heldWrite{}})
+	held, err := uuids.NewFormat(uuids.Options{Form: form, ReadRefusal: heldRead{}, WriteRefusal: heldWrite{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	options, err := uuids.NewFormat(uuids.Options{Versions: []int{1}})
+	options, err := uuids.NewFormat(uuids.Options{Form: form, Versions: []int{1}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, prefix := range []string{sample, sample[:20] + "x" + sample[21:]} {
+	standard := formats[form]
+	whole := spelling(form, uuid.MustParse(sample))
+	for _, prefix := range []string{whole, whole[:20] + "x" + whole[21:]} {
 		text, octets := fenced(t, prefix, 1<<20)
+		n := len(prefix)
 		for name, call := range map[string]func() bool{
-			"Valid":               func() bool { return uuids.Standard.Valid(text) },
-			"ValidRange":          func() bool { return uuids.Standard.ValidRange(text, 0, len(text)) },
-			"ValidBytes":          func() bool { return uuids.Standard.ValidBytes(octets, 0, len(octets)) },
-			"TryParse":            func() bool { _, ok := uuids.Standard.TryParse(text); return ok },
-			"TryParseBytes":       func() bool { _, ok := uuids.Standard.TryParseBytes(octets, 0, len(octets)); return ok },
-			"TryParseString":      func() bool { _, ok := uuids.Standard.TryParseString(text); return ok },
-			"TryParseValue":       func() bool { _, ok := uuids.TryParseValue(uuids.Standard, text, ofHalves); return ok },
+			"Valid":               func() bool { return standard.Valid(text) },
+			"ValidRange":          func() bool { return standard.ValidRange(text, 0, len(text)) },
+			"ValidBytes":          func() bool { return standard.ValidBytes(octets, 0, len(octets)) },
+			"TryParse":            func() bool { _, ok := standard.TryParse(text); return ok },
+			"TryParseBytes":       func() bool { _, ok := standard.TryParseBytes(octets, 0, len(octets)); return ok },
+			"TryParseString":      func() bool { _, ok := standard.TryParseString(text); return ok },
+			"TryParseValue":       func() bool { _, ok := uuids.TryParseValue(standard, text, ofHalves); return ok },
 			"WritableString":      func() bool { return options.WritableString(text) },
 			"a held read refusal": func() bool { _, err := held.Parse(text); return err != errRecorded },
 			"a held refusal of ParseRange": func() bool {
@@ -74,7 +87,7 @@ func TestNoReadLooksPast36Bytes(t *testing.T) {
 			func() {
 				defer func() {
 					if r := recover(); r != nil {
-						t.Errorf("%s of %q and more: a byte past the 36th was read: %v", name, prefix, r)
+						t.Errorf("%s of %q and more: a byte past the %dth was read: %v", name, prefix, n, r)
 					}
 				}()
 				if call() {
@@ -83,19 +96,19 @@ func TestNoReadLooksPast36Bytes(t *testing.T) {
 			}()
 		}
 		// A refusal of a character is made where it is found, and reads no further.
-		if prefix != sample {
-			if _, err := uuids.Standard.Parse(text); err == nil {
+		if prefix != whole {
+			if _, err := standard.Parse(text); err == nil {
 				t.Error("a text with a fault is read")
 			}
 		}
 	}
 	// The guard holds: the library's error for the length counts the text, and faults.
-	text, _ := fenced(t, sample, 1<<20)
-	if recovered(func() { _, _ = uuids.Standard.Parse(text) }) == nil {
-		t.Error("the library's error of a long text read none of what follows the 36th byte")
+	text, _ := fenced(t, whole, 1<<20)
+	if recovered(func() { _, _ = standard.Parse(text) }) == nil {
+		t.Errorf("the library's error of a long text read none of what follows the %dth byte", len(whole))
 	}
-	if recovered(func() { sinkByte = text[36] }) == nil {
-		t.Error("the 37th byte was readable")
+	if recovered(func() { sinkByte = text[len(whole)] }) == nil {
+		t.Errorf("the byte after the %dth was readable", len(whole))
 	}
 }
 

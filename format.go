@@ -7,11 +7,31 @@ import (
 	"uuid"
 )
 
-// Options are what a [Format] is made of: the variants and the versions it admits, and its two
-// refusals. The zero Options admit every UUID, with the library's errors, which is [Standard]. A
-// list is the set that it holds, so a variant or a version named twice admits what it would named
-// once, and its order is nothing to it.
+// A Form is the text a [Format] reads and writes. Each is the same UUID's, and a value has none:
+// [uuid.UUID.String] is the host's text, whatever the form. The zero Form is RFC 9562's text, the
+// standard's.
+type Form uint8
+
+const (
+	// FormHyphenated is RFC 9562's text, section 4: 36 characters, the groups of 8, 4, 4, 4 and 12
+	// hexadecimal digits parted by hyphens, "f81d4fae-7dec-11d0-a765-00a0c91e6bf6".
+	FormHyphenated Form = iota
+	// FormCompact is the 32 hexadecimal digits of that text, with no hyphen,
+	// "f81d4fae7dec11d0a76500a0c91e6bf6".
+	FormCompact
+	// FormBraced is the 36 characters of that text inside "{" and "}", 38 in all, the curly braced
+	// GUID string of [MS-DTYP] section 2.3.4.3, "{f81d4fae-7dec-11d0-a765-00a0c91e6bf6}".
+	FormBraced
+)
+
+// Options are what a [Format] is made of: its form, the variants and the versions it admits, and
+// its two refusals. The zero Options are RFC 9562's text of every UUID, with the library's errors,
+// which is [Standard]. A list is the set that it holds, so a variant or a version named twice
+// admits what it would named once, and its order is nothing to it.
 type Options struct {
+	// Form is the text read and written: FormHyphenated where it is not set. [NewFormat] refuses a
+	// Form that is none of the three.
+	Form Form
 	// Variants admits the UUIDs of the variants listed, and refuses any other. A nil list is an
 	// option not set, which admits every variant. A list that is empty and not nil admits nothing,
 	// and [NewFormat] refuses it.
@@ -30,11 +50,12 @@ type Options struct {
 	WriteRefusal WriteRefusal
 }
 
-// A Format reads RFC 9562's text of a UUID to a [uuid.UUID], and writes one, under the options it
-// was made of. It is immutable and keeps nothing of what it reads or writes, so any number of
+// A Format reads a text of a UUID in its form to a [uuid.UUID], and writes one, under the options
+// it was made of. It is immutable and keeps nothing of what it reads or writes, so any number of
 // goroutines may share one, as they may share its refusals: the library's own are safe.
 //
-// [NewFormat] makes one, and [Standard] is the one of no option. The zero Format is none that a
+// [NewFormat] makes one, and [Standard], [StandardCompact] and [StandardBraced] are those of no
+// option but the form. The zero Format is none that a
 // caller made, and panics where it is used. Two Formats cannot be compared with ==, which does not
 // compile, since formats made from different options may admit the same UUIDs; two *Format are
 // equal where they are the same format.
@@ -43,6 +64,7 @@ type Format struct {
 	_ [0]func()
 
 	made        bool
+	layout      *layout // The form's, which is one of layouts.
 	variantsSet bool
 	variants    uint8 // A bit for each of variants, by its index.
 	versionsSet bool
@@ -55,6 +77,14 @@ type Format struct {
 // Standard is the format of no option: RFC 9562's text of every UUID, and the library's errors.
 var Standard = mustFormat(Options{})
 
+// StandardCompact is the format of the 32 digits, [FormCompact], of every UUID, and of no other
+// option.
+var StandardCompact = mustFormat(Options{Form: FormCompact})
+
+// StandardBraced is the format of the braced text, [FormBraced], of every UUID, and of no other
+// option.
+var StandardBraced = mustFormat(Options{Form: FormBraced})
+
 func mustFormat(o Options) *Format {
 	f, err := NewFormat(o)
 	if err != nil {
@@ -64,10 +94,15 @@ func mustFormat(o Options) *Format {
 }
 
 // NewFormat makes the format of the options. It refuses options that admit no UUID, or that name
-// what is no variant or no version, with an error that is neither of the errors of a text. The
-// format holds none of the caller's slices. Beside an error it is nil.
+// what is no form, no variant or no version, with an error that is neither of the errors of a text;
+// the form is judged first. The format holds none of the caller's slices. Beside an error it is
+// nil.
 func NewFormat(o Options) (*Format, error) {
-	f := &Format{made: true, readRefusal: o.ReadRefusal, writeRefusal: o.WriteRefusal}
+	if int(o.Form) >= len(layouts) {
+		return nil, fmt.Errorf("uuids: Form is %d, which is no form", o.Form)
+	}
+	f := &Format{made: true, layout: &layouts[o.Form], readRefusal: o.ReadRefusal,
+		writeRefusal: o.WriteRefusal}
 	if o.Variants != nil {
 		if len(o.Variants) == 0 {
 			return nil, errors.New("uuids: Variants is empty, and admits nothing")
@@ -107,6 +142,12 @@ func variantIndexOf(v Variant) int {
 		}
 	}
 	return -1
+}
+
+// Form answers the form the format reads and writes, FormHyphenated where none was given.
+func (f *Format) Form() Form {
+	f.check()
+	return f.layout.form
 }
 
 // Variants answers the variants the format admits, in the order of RFC 9562's Table 1, each once,
@@ -194,9 +235,9 @@ type WriteRefusal interface {
 	// its halves calls it.
 	Syntax(text string, f *Format, reason Reason, index int) error
 	// Constraint is the error for a UUID that the format's options do not admit, of any write:
-	// its text, 36 characters, the option broken, the variants judged first, then the UUID's
-	// variant and the four bits of its version field as they are, 0 to 15, as a read's refusal is
-	// handed them.
+	// its text, of the format's form in lower case, the option broken, the variants judged first,
+	// then the UUID's variant and the four bits of its version field as they are, 0 to 15, as a
+	// read's refusal is handed them.
 	Constraint(text string, f *Format, constraint Constraint, variant Variant, version int) error
 }
 
@@ -220,10 +261,10 @@ func handed[T text](text T, to int) string {
 // read reads text[from:to], and answers the UUID or the error of its refusal.
 func read[T text](f *Format, text T, from, to int) (uuid.UUID, error) {
 	f.check()
-	id, reason, index := scan(part(text, from, to))
+	id, reason, index := scan(part(text, from, to), f.layout)
 	if reason != "" {
 		if f.readRefusal == nil {
-			return uuid.UUID{}, syntaxError(text[from:to], from, reason, index)
+			return uuid.UUID{}, syntaxError(text[from:to], f.layout, from, reason, index)
 		}
 		err := f.readRefusal.Syntax(handed(text, to), from, to, f, reason, from+index)
 		return uuid.UUID{}, answered(err, "ReadRefusal", "Syntax")
@@ -241,23 +282,24 @@ func read[T text](f *Format, text T, from, to int) (uuid.UUID, error) {
 // tryRead reads text[from:to] as read does, and answers false where read refuses, making no error.
 func tryRead[T text](f *Format, text T, from, to int) (uuid.UUID, bool) {
 	f.check()
-	id, reason, _ := scan(part(text, from, to))
+	id, reason, _ := scan(part(text, from, to), f.layout)
 	if reason != "" || f.judge(id) != "" {
 		return uuid.UUID{}, false
 	}
 	return id, true
 }
 
-// Parse reads text as RFC 9562's form of a UUID: 36 characters, the groups of 8, 4, 4, 4 and 12
-// hexadecimal digits parted by single hyphens, the digits in either case. It reads nothing else:
-// no braces, no "urn:uuid:" prefix, no form without hyphens, no space before or after, no digit of
-// another script. The characters are judged before the length, from the first, and a UUID of the
-// form is then judged by the options, the variants first.
+// Parse reads text in the format's form: by default RFC 9562's, 36 characters, the groups of 8, 4,
+// 4, 4 and 12 hexadecimal digits parted by single hyphens; under [FormCompact] the 32 digits alone;
+// under [FormBraced] the 36 characters inside "{" and "}". The digits are read in either case. It
+// reads nothing else: no text of another form, no "urn:uuid:" prefix, no space before or after, no
+// digit of another script. The characters are judged before the length, from the first, and a UUID
+// of the form is then judged by the options, the variants first.
 //
 // The refusal is the format's ReadRefusal's, by default a [*SyntaxError] or a [*ConstraintError],
-// and the UUID beside it is the zero value. At most 36 bytes are read to judge a text, and its
-// length; the library's error for a text refused for its length counts the text in code points, by
-// ltr8-unicode-units, for its message to state.
+// and the UUID beside it is the zero value. At most the form's length, 36, 32 or 38 bytes, is read
+// to judge a text, and its length; the library's error for a text refused for its length counts the
+// text in code points, by ltr8-unicode-units, for its message to state.
 func (f *Format) Parse(text string) (uuid.UUID, error) { return read(f, text, 0, len(text)) }
 
 // ParseRange reads text[from:to] as [Format.Parse] reads a text. An index of a refusal counts from
@@ -341,7 +383,7 @@ func (f *Format) TryParseStringBytes(text []byte, from, to int) (string, bool) {
 }
 
 // Valid reports whether [Format.Parse] reads text. It makes nothing, allocates nothing, calls no
-// refusal, and reads no more than 36 bytes of the text.
+// refusal, and reads no more than the form's length of the text.
 func (f *Format) Valid(text string) bool {
 	_, ok := tryRead(f, text, 0, len(text))
 	return ok
@@ -442,8 +484,17 @@ func TryParseValueBytes[V any](f *Format, text []byte, from, to int, value func(
 
 const hexDigits = "0123456789abcdef"
 
-// appendText appends the text of id: RFC 9562's form in lower case, 36 characters.
-func appendText(dst []byte, id uuid.UUID) []byte {
+// appendText appends the text of id in the form of l, in lower case. RFC 9562's text is written
+// apart, so that a write of it is inlined.
+func appendText(dst []byte, id uuid.UUID, l *layout) []byte {
+	if l.form == FormHyphenated {
+		return appendHyphenated(dst, id)
+	}
+	return appendOtherForm(dst, id, l)
+}
+
+// appendHyphenated appends RFC 9562's text of id in lower case, 36 characters.
+func appendHyphenated(dst []byte, id uuid.UUID) []byte {
 	dst = slices.Grow(dst, textLength)
 	for i, b := range id {
 		switch i {
@@ -455,6 +506,26 @@ func appendText(dst []byte, id uuid.UUID) []byte {
 	return dst
 }
 
+// appendOtherForm appends the text of id in FormCompact or FormBraced, in lower case.
+func appendOtherForm(dst []byte, id uuid.UUID, l *layout) []byte {
+	dst = slices.Grow(dst, l.size)
+	if l.form == FormCompact {
+		for _, b := range id {
+			dst = append(dst, hexDigits[b>>4], hexDigits[b&0xf])
+		}
+		return dst
+	}
+	dst = append(dst, '{')
+	for i, b := range id {
+		switch i {
+		case 4, 6, 8, 10:
+			dst = append(dst, '-')
+		}
+		dst = append(dst, hexDigits[b>>4], hexDigits[b&0xf])
+	}
+	return append(dst, '}')
+}
+
 // appendUUID appends the text of id where the options admit it, and refuses it else, with dst as it
 // was.
 func (f *Format) appendUUID(dst []byte, id uuid.UUID) ([]byte, error) {
@@ -463,19 +534,24 @@ func (f *Format) appendUUID(dst []byte, id uuid.UUID) ([]byte, error) {
 		if f.writeRefusal == nil {
 			return dst, &ConstraintError{Constraint: c}
 		}
-		var spelt [textLength]byte
-		text := string(appendText(spelt[:0], id))
+		var spelt [maxLength]byte
+		text := string(appendText(spelt[:0], id, f.layout))
 		err := f.writeRefusal.Constraint(text, f, c, VariantOf(id), versionBits(id))
 		return dst, answered(err, "WriteRefusal", "Constraint")
 	}
-	return appendText(dst, id), nil
+	if f.layout.form == FormHyphenated {
+		return appendHyphenated(dst, id), nil
+	}
+	return appendOtherForm(dst, id, f.layout), nil
 }
 
-// Append appends the text of the UUID to dst, and answers the longer slice: RFC 9562's form in
-// lower case, 36 characters, the text of [uuid.UUID.String], which the format's read reads back as
-// the same UUID. Every 128 bits have a text, so a UUID is refused only where the options do not
-// admit it, through the WriteRefusal's Constraint, the variants judged first. A refused write
-// answers dst unchanged, with nothing written past its length either, and the refusal's error.
+// Append appends the text of the UUID to dst, and answers the longer slice: the format's form in
+// lower case, under FormHyphenated 36 characters, the text of [uuid.UUID.String], under
+// FormCompact the 32 digits, and under FormBraced the 36 inside braces, which the format's read
+// reads back as the same UUID. Every 128 bits have a text, so a UUID is refused only where the
+// options do not admit it, through the WriteRefusal's Constraint, the variants judged first. A
+// refused write answers dst unchanged, with nothing written past its length either, and the
+// refusal's error.
 func (f *Format) Append(dst []byte, id uuid.UUID) ([]byte, error) { return f.appendUUID(dst, id) }
 
 // AppendHalves appends the text of the UUID whose halves are most and least, as [ParseValue] hands
@@ -490,10 +566,10 @@ func (f *Format) AppendHalves(dst []byte, most, least uint64) ([]byte, error) {
 // write answers dst unchanged.
 func (f *Format) AppendString(dst []byte, text string) ([]byte, error) {
 	f.check()
-	id, reason, index := scan(text)
+	id, reason, index := scan(text, f.layout)
 	switch {
 	case reason != "" && f.writeRefusal == nil:
-		return dst, syntaxError(text, 0, reason, index)
+		return dst, syntaxError(text, f.layout, 0, reason, index)
 	case reason != "":
 		return dst, answered(f.writeRefusal.Syntax(text, f, reason, index), "WriteRefusal", "Syntax")
 	}

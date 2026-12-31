@@ -38,6 +38,31 @@ func ExampleFormat_Parse() {
 	// uuids: text of 35 code points ends at index 35, before its 36th character
 }
 
+func ExampleForm() {
+	id := uuid.MustParse("f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+	for _, f := range []*uuids.Format{uuids.Standard, uuids.StandardCompact, uuids.StandardBraced} {
+		text, _ := f.Append(nil, id)
+		back, err := f.Parse(strings.ToUpper(string(text)))
+		fmt.Printf("%s %v %v\n", text, back == id, err)
+	}
+	_, err := uuids.StandardBraced.Parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+	fmt.Println(err)
+	_, err = uuids.StandardCompact.Parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+	fmt.Println(err)
+	_, err = uuids.StandardBraced.Parse("{f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+	fmt.Println(err)
+	_, err = uuids.NewFormat(uuids.Options{Form: 3})
+	fmt.Println(err)
+	// Output:
+	// f81d4fae-7dec-11d0-a765-00a0c91e6bf6 true <nil>
+	// f81d4fae7dec11d0a76500a0c91e6bf6 true <nil>
+	// {f81d4fae-7dec-11d0-a765-00a0c91e6bf6} true <nil>
+	// uuids: no opening brace at index 0
+	// uuids: no hexadecimal digit at index 8
+	// uuids: text of 37 code points ends at index 37, before its 38th character
+	// uuids: Form is 3, which is no form
+}
+
 func ExampleFormat_ParseRange() {
 	line := "id=f81d4fae-7dec-11d0-a765-00a0c91e6bf6;"
 	id, err := uuids.Standard.ParseRange(line, 3, 39)

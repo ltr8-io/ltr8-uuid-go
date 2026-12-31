@@ -23,18 +23,20 @@ import (
 var wantSurface = []string{
 	"ConstraintError", "ConstraintError.Constraint", "ConstraintError.Error",
 	"Constraint", "ConstraintVariants", "ConstraintVersions",
-	"Format", "Format.Append", "Format.AppendHalves", "Format.AppendString",
+	"Form", "FormBraced", "FormCompact", "FormHyphenated",
+	"Format", "Format.Append", "Format.AppendHalves", "Format.AppendString", "Format.Form",
 	"Format.Parse", "Format.ParseBytes", "Format.ParseRange",
 	"Format.ParseString", "Format.ParseStringBytes", "Format.ParseStringRange",
 	"Format.TryParse", "Format.TryParseBytes", "Format.TryParseRange",
 	"Format.TryParseString", "Format.TryParseStringBytes", "Format.TryParseStringRange",
 	"Format.Valid", "Format.ValidBytes", "Format.ValidRange", "Format.Variants", "Format.Versions",
 	"Format.Writable", "Format.WritableHalves", "Format.WritableString",
-	"FromBytes", "NewFormat", "Options", "Options.ReadRefusal", "Options.Variants",
+	"FromBytes", "NewFormat", "Options", "Options.Form", "Options.ReadRefusal", "Options.Variants",
 	"Options.Versions", "Options.WriteRefusal",
 	"ParseValue", "ParseValueBytes", "ParseValueRange", "ParserError",
 	"ReadRefusal", "ReadRefusal.Constraint", "ReadRefusal.Syntax",
-	"Reason", "ReasonDigit", "ReasonLength", "ReasonSeparator", "Standard",
+	"Reason", "ReasonDigit", "ReasonLength", "ReasonSeparator", "Standard", "StandardBraced",
+	"StandardCompact",
 	"SyntaxError", "SyntaxError.Error", "SyntaxError.Index", "SyntaxError.Reason",
 	"TimeOf", "TimestampField", "TryParseValue", "TryParseValueBytes", "TryParseValueRange",
 	"Variant", "VariantIETF", "VariantMicrosoftCompatible", "VariantNCSCompatible",
@@ -51,6 +53,9 @@ var (
 	_ func(uuid.UUID) (time.Time, bool)                           = uuids.TimeOf
 	_ func(uuids.Options) (*uuids.Format, error)                  = uuids.NewFormat
 	_ *uuids.Format                                               = uuids.Standard
+	_ *uuids.Format                                               = uuids.StandardCompact
+	_ *uuids.Format                                               = uuids.StandardBraced
+	_ func(*uuids.Format) uuids.Form                              = (*uuids.Format).Form
 	_ func(*uuids.Format) ([]uuids.Variant, bool)                 = (*uuids.Format).Variants
 	_ func(*uuids.Format) ([]int, bool)                           = (*uuids.Format).Versions
 	_ func(*uuids.Format, string) (uuid.UUID, error)              = (*uuids.Format).Parse
@@ -245,6 +250,15 @@ func TestTheKindOfEachName(t *testing.T) {
 			t.Errorf("%v is %v, named %q of %q", typ, typ.Kind(), typ.Name(), typ.PkgPath())
 		}
 	}
+	// A Form is a number of its own, as ltr8-jsonpointer's is, whose zero is RFC 9562's text.
+	if typ := reflect.TypeFor[uuids.Form](); typ.Kind() != reflect.Uint8 || typ.PkgPath() != "ltr8.io/uuid" ||
+		typ.Name() != "Form" {
+		t.Errorf("%v is %v, named %q of %q", typ, typ.Kind(), typ.Name(), typ.PkgPath())
+	}
+	if got := []uuids.Form{uuids.FormHyphenated, uuids.FormCompact, uuids.FormBraced}; !slices.Equal(got,
+		[]uuids.Form{0, 1, 2}) {
+		t.Errorf("the forms are %v", got)
+	}
 	names := []string{reflect.TypeFor[uuids.Reason]().Name(), reflect.TypeFor[uuids.Variant]().Name(),
 		reflect.TypeFor[uuids.Constraint]().Name()}
 	if !slices.Equal(names, []string{"Reason", "Variant", "Constraint"}) {
@@ -274,12 +288,13 @@ func TestTheKindOfEachName(t *testing.T) {
 		{reflect.TypeFor[uuids.ConstraintError](), []field{
 			{"Constraint", reflect.TypeFor[uuids.Constraint]()}}},
 		{reflect.TypeFor[uuids.Options](), []field{
+			{"Form", reflect.TypeFor[uuids.Form]()},
 			{"Variants", reflect.TypeFor[[]uuids.Variant]()}, {"Versions", reflect.TypeFor[[]int]()},
 			{"ReadRefusal", reflect.TypeFor[uuids.ReadRefusal]()},
 			{"WriteRefusal", reflect.TypeFor[uuids.WriteRefusal]()}}},
 	} {
-		// A SyntaxError holds two more, unexported: the length its message states, and whether it
-		// was counted, which TestErrorsHoldNoText holds.
+		// A SyntaxError holds more, unexported: the length its message states, whether it was
+		// counted, the form and whether a brace is refused, which TestErrorsHoldNoText holds.
 		exported := 0
 		for i := range tc.typ.NumField() {
 			if tc.typ.Field(i).IsExported() {

@@ -54,7 +54,26 @@ What it must change:
 No answer of a read changed: every text is read or refused as 1.0.0 read or refused it, for the
 same reason at the same index.
 
-The suite's pin moves to the hub's `main`, at version 3 of the case format, asked by `hubsuite/`.
+A format reads and writes one of three forms of a UUID's text, by the option `Form`
+(ltr8-io/ltr8-uuid#62):
+
+- `Form`, a named type whose zero value is `FormHyphenated`, RFC 9562's 36 characters, which a
+  format reads and writes where `Options.Form` is not set; `FormCompact`, the 32 digits with no
+  hyphen; and `FormBraced`, the 36 characters inside `{` and `}`. `StandardCompact` and
+  `StandardBraced` are the formats of no option but the form, and `Format.Form` answers the form
+  in force. `NewFormat` refuses a `Form` that is none of the three.
+- Each form reads its own text alone, a digit in either case, and writes it in lower case. Every
+  read, check and write of a format takes its form: a write of a UUID or of its halves writes the
+  form's text, and a caller's write refusal is handed it. A UUID's own text, `id.String()`, is the
+  standard library's under every form.
+- No reason is added. `ReasonSeparator` is widened to a character other than the form's own in a
+  place that holds no digit: under `FormBraced`, `{` at 0 and `}` at 37 as well as the hyphens.
+  `ReasonLength` is at the end of a text shorter than its form, and at 36, 32 or 38 of a longer
+  one. `FormCompact` never refuses for `ReasonSeparator`.
+- A format of no form reads, writes and refuses every text as before.
+
+The suite's pin moves to the hub's `main`, at version 3 of the case format, asked by `hubsuite/`,
+with the formats `uuid-compact` and `uuid-braced` beside `uuid`.
 
 ## 1.0.0 - 2026-12-17
 
