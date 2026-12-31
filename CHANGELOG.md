@@ -6,8 +6,8 @@ port; its patch is this port's own.
 ## 1.1.0 - YYYY-MM-DD
 
 The parser becomes a format, which reads and writes a UUID under one set of options, for
-ltr8-io/ltr8-io-standards#99, as the Java port's `UuidFormat` does. Against 1.0.0 it removes
-released names; each break is listed here.
+ltr8-io/ltr8-io-standards#99. Against 1.0.0 it removes released names; each break is listed
+here.
 
 What a caller of 1.0.0 loses:
 
@@ -71,9 +71,6 @@ A format reads and writes one of three forms of a UUID's text, by the option `Fo
   `ReasonLength` is at the end of a text shorter than its form, and at 36, 32 or 38 of a longer
   one. `FormCompact` never refuses for `ReasonSeparator`.
 - A format of no form reads, writes and refuses every text as before.
-
-The suite's pin moves to the hub's `main`, at version 3 of the case format, asked by `hubsuite/`,
-with the formats `uuid-compact` and `uuid-braced` beside `uuid`.
 
 ## 1.0.0 - 2026-12-17
 
