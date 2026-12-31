@@ -2,10 +2,10 @@
 
 `uuids` is a Go package that reads, writes and inspects a UUID, the Universally Unique Identifier of
 [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562): a value of 128 bits, written as 32 hexadecimal
-digits in five groups. It reads the one text of the RFC strictly, tells a caller why and where a
-text is refused, answers the variant, the version and the time of a UUID, and holds a format's reads
-and writes to the variants and versions a caller lists. It makes no UUID: it has no clock, no source
-of randomness and no hash.
+digits in five groups. It reads the text of the RFC strictly, or by a format's form the 32 digits
+alone or the RFC's text inside braces, tells a caller why and where a text is refused, answers the
+variant, the version and the time of a UUID, and holds a format's reads and writes to the variants
+and versions a caller lists. It makes no UUID: it has no clock, no source of randomness and no hash.
 
 A UUID is the standard library's `uuid.UUID`, which came with Go 1.27. The package defines no type
 for one, and adds what that type lacks as functions over it. The packages are named apart, `uuid`
@@ -30,7 +30,9 @@ import uuids "ltr8.io/uuid"
 
 A **format** reads a text to a UUID and writes a UUID as text, under the options it was made of.
 It is immutable and safe for any number of goroutines. `uuids.Standard` is the format of no
-option, which reads and writes every UUID, and `uuids.NewFormat` makes one of other options.
+option, which reads and writes every UUID in RFC 9562's text, `uuids.StandardCompact` and
+`uuids.StandardBraced` those of the two other forms, and `uuids.NewFormat` makes one of other
+options.
 
 A read gives the standard library's UUID and an error. Beside an error the UUID is the zero value:
 
@@ -52,6 +54,47 @@ Its text is `id.String()` and its order `id.Compare(other)`, both the standard l
 is in lower case, where RFC 9562 section 4 allows either case. The order is by the 16 octets as
 unsigned numbers, the order of section 6.11. Its octets are `id[:]`, and `uuids.FromBytes` makes a
 UUID of them.
+
+### The forms
+
+A format reads and writes one form of the text, its `Form`, and refuses every other:
+
+| `Form` | The text | Length |
+|---|---|---:|
+| `FormHyphenated`, the zero `Form` | RFC 9562's, section 4: groups of 8, 4, 4, 4 and 12 hexadecimal digits parted by hyphens, `f81d4fae-7dec-11d0-a765-00a0c91e6bf6` | 36 |
+| `FormCompact` | its 32 digits with no hyphen, `f81d4fae7dec11d0a76500a0c91e6bf6` | 32 |
+| `FormBraced` | its 36 characters inside `{` and `}`, the curly braced GUID string of [MS-DTYP] section 2.3.4.3, `{f81d4fae-7dec-11d0-a765-00a0c91e6bf6}` | 38 |
+
+Each form reads a digit in either case and writes lower case. A text of one form is refused by a
+format of each other, as any character out of place is: the compact text by `Standard` for a hyphen
+at index 8, the hyphenated by `StandardCompact` for a digit at 8, and either by `StandardBraced`
+for its opening brace at 0. The value is the same `uuid.UUID` whatever the form read, and its own
+text, `id.String()`, is the standard library's, the 36 characters in lower case, under every form.
+
+```go
+id := uuid.MustParse("f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+for _, f := range []*uuids.Format{uuids.Standard, uuids.StandardCompact, uuids.StandardBraced} {
+	text, _ := f.Append(nil, id)
+	back, err := f.Parse(strings.ToUpper(string(text)))
+	fmt.Printf("%s %v %v\n", text, back == id, err)
+}
+_, err := uuids.StandardBraced.Parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+fmt.Println(err)
+_, err = uuids.StandardCompact.Parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+fmt.Println(err)
+_, err = uuids.StandardBraced.Parse("{f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+fmt.Println(err)
+_, err = uuids.NewFormat(uuids.Options{Form: 3})
+fmt.Println(err)
+// Output:
+// f81d4fae-7dec-11d0-a765-00a0c91e6bf6 true <nil>
+// f81d4fae7dec11d0a76500a0c91e6bf6 true <nil>
+// {f81d4fae-7dec-11d0-a765-00a0c91e6bf6} true <nil>
+// uuids: no opening brace at index 0
+// uuids: no hexadecimal digit at index 8
+// uuids: text of 37 code points ends at index 37, before its 38th character
+// uuids: Form is 3, which is no form
+```
 
 ### The reads
 
@@ -113,16 +156,18 @@ text given:
 
 | `Reason` | What is wrong |
 |---|---|
-| `ReasonDigit` | a character that is no hexadecimal digit, where a digit belongs. A hyphen is one, as is a digit of another script |
-| `ReasonSeparator` | a character that is no hyphen, at the 9th, 14th, 19th or 24th place |
-| `ReasonLength` | every character is as the form requires, and there are fewer than 36, or more |
+| `ReasonDigit` | a character that is no hexadecimal digit, where a digit belongs. A hyphen or a brace is one, as is a digit of another script |
+| `ReasonSeparator` | a character that is not the form's own, where the form holds no digit: no hyphen at the 9th, 14th, 19th or 24th place of `FormHyphenated`; and in `FormBraced` no `{` at the first, no hyphen at the 10th, 15th, 20th or 25th, and no `}` at the 38th. Every place of `FormCompact` holds a digit, so it never refuses for this |
+| `ReasonLength` | every character is as the form requires, and there are fewer than the form's length, 36, 32 or 38, or more |
 
 A minor version may add a reason; a caller that matches every reason keeps a default arm.
 
 The characters are judged before the length, from the first. So `1-2-3-4-5` is refused for a digit
-at index 1, a text that starts with a brace for a digit at index 0, and every byte of the range
-before an index is ASCII. A text of fewer than 36 characters is refused for its length at its end,
-and one of more at its 37th byte. At most 36 bytes are read to judge a text. The library's own error
+at index 1, a text that starts with a brace for a digit at index 0 by `Standard`, and every byte of
+the range before an index is ASCII. A text shorter than its form is refused for its length at its
+end, and a longer one at the form's length: 36, 32 or 38. So a braced text whose closing brace is
+missing is refused for its length at 37, and one with another character there for a separator at
+37. At most the form's length is read to judge a text. The library's own error
 of a text refused for its length counts it past them, in code points, by ltr8-unicode-units, so that
 the error states its length: a text of any size costs a count, and no more, to refuse. A check, a
 quiet read and a caller's refusal count nothing.
@@ -160,7 +205,8 @@ longer slice:
 | `AppendHalves(dst, most, least)` | the two halves of a caller's own value, as a value function is handed them | `WritableHalves(most, least)` |
 | `AppendString(dst, text)` | a text, as it is, where `ParseString` reads it | `WritableString(text)` |
 
-A UUID is written in lower case, the standard library's spelling and RFC 9562's recommendation.
+A UUID is written in the format's form in lower case, the standard library's spelling and RFC
+9562's recommendation.
 `AppendString` writes the text as it was given, in the case it was given, where the format's read
 takes it, and refuses it with the read's reason and index where the read refuses it.
 
@@ -195,7 +241,8 @@ calls, and `Rows.Scan` of `database/sql`, which reads a `string` into a `*uuid.U
 `uuid.Parse`. It reads `[]byte` of 16 octets as the raw octets of the UUID, whatever they are, and
 any other length with `UnmarshalText`. They are lax reads, and none of them is this library's.
 
-`uuids.Standard.Parse` stands beside `uuid.Parse` for a caller who wants one text and no other,
+`uuids.Standard.Parse` stands beside `uuid.Parse` for a caller who wants one text and no other, as
+`StandardCompact` and `StandardBraced` do for the other two,
 with the reason and the index of a refusal. A caller who takes a UUID from a document, a header or a
 database is the one to ask for it: scan a column into a `string`, and read it with a format.
 
@@ -203,6 +250,7 @@ database is the one to ask for it: scan a column into a `string`, and read it wi
 
 | Field of `Options` | Where it is not set | What it is |
 |---|---|---|
+| `Form` | `FormHyphenated` | the text a format reads and writes, `FormHyphenated`, `FormCompact` or `FormBraced` (The forms) |
 | `Variants` | every variant | the variants a format reads and writes, a `[]Variant` |
 | `Versions` | every version | the versions of the IETF variant it reads and writes, a `[]int` of 0 to 15 |
 | `ReadRefusal` | the library's errors | what makes the error of a refused read |
@@ -237,13 +285,14 @@ fmt.Printf("%s %v\n", dst, err)
 
 A list is a set, so a thing named twice admits what it would named once. An option that is `nil` is
 not set. A list that is empty and not `nil` admits nothing, and `NewFormat` refuses it, as it does
-a variant that is none of the four, a version outside 0 to 15, and a list of versions beside a list
-of variants that has no `IETF`, the one variant with a version. **The error is not to be ignored**:
-the `*Format` beside it is nil. A format holds none of the slices given, so a change to one
-afterwards changes nothing. Its accessors, `Variants()` and `Versions()`, answer the set that holds
-in it and whether the option is set, the variants in the order of RFC 9562's Table 1 and the
-versions ascending, in a slice of their own, so a format made again from them reads and writes as
-it does. The zero `Format` is none that a caller made, and panics where it is used.
+a `Form` that is none of the three, a variant that is none of the four, a version outside 0 to 15,
+and a list of versions beside a list of variants that has no `IETF`, the one variant with a
+version. **The error is not to be ignored**: the `*Format` beside it is nil. A format holds none of
+the slices given, so a change to one afterwards changes nothing. Its accessors answer what holds in
+it: `Form()` the form, and `Variants()` and `Versions()` the set and whether the option is set, the
+variants in the order of RFC 9562's Table 1 and the versions ascending, in a slice of their own, so
+a format made again from them reads and writes as it does. The zero `Format` is none that a caller
+made, and panics where it is used.
 
 ### A caller's own refusal
 
@@ -256,7 +305,7 @@ was read or written, then the format that refused, then why:
 | `ReadRefusal.Syntax(text, from, to, f, reason, index)` | every read of a text that is no UUID's | the very string the read was given, the same string, and the range; the index into it | says what was wrong and where, quoting the caller's own text |
 | `ReadRefusal.Constraint(text, from, to, f, constraint, variant, version)` | every read of a UUID an option refuses | the same, the option, the UUID's variant and the four bits of its version field | says which UUID the field holds and what it may hold |
 | `WriteRefusal.Syntax(text, f, reason, index)` | `AppendString` of a text the read refuses | the caller's own string | as the read's |
-| `WriteRefusal.Constraint(text, f, constraint, variant, version)` | every write of a UUID an option refuses | the caller's own string of `AppendString`, or the text `Append` and `AppendHalves` would have written, made for the call alone | as the read's |
+| `WriteRefusal.Constraint(text, f, constraint, variant, version)` | every write of a UUID an option refuses | the caller's own string of `AppendString`, or the text `Append` and `AppendHalves` would have written, in the format's form, made for the call alone | as the read's |
 
 The version bits are those of the field whatever the variant, as RFC 9562 lays the field out in
 the IETF variant; `VersionOf` answers whether they are a version. A read of octets hands its refusal
@@ -382,7 +431,7 @@ policy in full.
 ## Cost
 
 A read and a write make nothing. What allocates, as `TestNoReadAllocatesWhereItNeedNot` and
-`TestARefusalOverALongTextAllocatesOnce` count it:
+`TestARefusalOverALongTextAllocatesOnce` count it, is the same under every form:
 
 | Call | Allocations |
 |---|---|

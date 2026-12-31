@@ -9,9 +9,10 @@ import (
 	uuids "ltr8.io/uuid"
 )
 
-// optionsOfBits makes options of 22 bits: four for the variants, sixteen for the versions, and one
-// each for whether either list is set.
+// optionsOfBits makes options of 24 bits: four for the variants, sixteen for the versions, one each
+// for whether either list is set, and two for the form, of which 3 is none.
 func optionsOfBits(bits uint32) (options uuids.Options, makes bool) {
+	options.Form = uuids.Form(bits >> 22 & 3)
 	names := []uuids.Variant{uuids.VariantNCSCompatible, uuids.VariantIETF,
 		uuids.VariantMicrosoftCompatible, uuids.VariantReservedFuture}
 	variantsSet, versionsSet := bits>>20&1 == 1, bits>>21&1 == 1
@@ -31,7 +32,7 @@ func optionsOfBits(bits uint32) (options uuids.Options, makes bool) {
 			}
 		}
 	}
-	makes = (!variantsSet || len(options.Variants) > 0) && (!versionsSet || len(options.Versions) > 0) &&
+	makes = options.Form < 3 && (!variantsSet || len(options.Variants) > 0) && (!versionsSet || len(options.Versions) > 0) &&
 		(!variantsSet || !versionsSet || bits>>1&1 == 1)
 	return options, makes
 }
@@ -45,14 +46,17 @@ func FuzzParse(f *testing.F) {
 		"017f22e2-79b0-7cc3-98c4-dc0c0c07398f", "c232ab00-9414-11ec-b3c8-9f6bdeced846",
 		"1ec9414c-232a-6b00-b3c8-9f6bdeced846", "00000000-0000-0000-0000-000000000000",
 		"ffffffff-ffff-ffff-ffff-ffffffffffff", sample[:8] + "\u2010" + sample[9:],
+		"{" + strings.ReplaceAll(sample, "-", "") + "}", "{" + sample, sample + "}", "{}",
 	} {
 		f.Add(text, uint32(0))
 		f.Add(text, uint32(0x3fffff))
 		f.Add(text, uint32(1<<20|1<<1|1<<21|1<<(4+1)))
+		f.Add(text, uint32(1<<22))
+		f.Add(text, uint32(2<<22|0x3fffff))
+		f.Add(text, uint32(3<<22))
 	}
 	f.Fuzz(func(t *testing.T, text string, bits uint32) {
 		checkText(t, text)
-		id, err := uuids.Standard.Parse(text)
 		options, makes := optionsOfBits(bits)
 		format, optionsErr := uuids.NewFormat(options)
 		if (optionsErr == nil) != makes || (format == nil) == makes {
@@ -61,6 +65,7 @@ func FuzzParse(f *testing.F) {
 		if optionsErr != nil {
 			return
 		}
+		id, err := formats[options.Form].Parse(text)
 		fid, ferr := format.Parse(text)
 		switch {
 		case err != nil:

@@ -7,15 +7,17 @@ import "fmt"
 type Reason string
 
 const (
-	// ReasonLength: every character up to the 36th is as the form requires, and the text has fewer
-	// than 36 or more. The index is the end of a short text, and 36, the 37th character, of a long
-	// one.
+	// ReasonLength: every character up to the form's last is as the form requires, and the text has
+	// fewer than the form's length or more: 36, 32 or 38. The index is the end of a short text, and
+	// the form's length, its next character, of a long one.
 	ReasonLength Reason = "LENGTH"
-	// ReasonSeparator: the character at the index is no hyphen, where the 9th, 14th, 19th or 24th
-	// place requires one.
+	// ReasonSeparator: the character at the index is not the form's own, in a place that holds no
+	// digit: a hyphen at the 9th, 14th, 19th or 24th place of [FormHyphenated]; under [FormBraced]
+	// "{" at the first, a hyphen at the 10th, 15th, 20th or 25th, and "}" at the 38th. Every place
+	// of [FormCompact] holds a digit, and it never refuses for this.
 	ReasonSeparator Reason = "SEPARATOR"
 	// ReasonDigit: the character at the index is no hexadecimal digit, where a digit belongs. A
-	// hyphen there is refused for it, and so is a digit of another script.
+	// hyphen or a brace there is refused for it, and so is a digit of another script.
 	ReasonDigit Reason = "DIGIT"
 )
 
@@ -46,28 +48,41 @@ type SyntaxError struct {
 	// builds has no count. Each ill-formed subpart of UTF-8 counts one.
 	length  int
 	counted bool
+	// form is the form of the format that refused, whose length a message states, and opening and
+	// closing say that the place refused for ReasonSeparator is a brace's. An error a caller builds
+	// is of FormHyphenated, the zero Form.
+	form             Form
+	opening, closing bool
 }
 
 // Error says what is wrong and where, and quotes none of the text.
 func (e *SyntaxError) Error() string {
+	size := textLength
+	if int(e.form) < len(layouts) {
+		size = layouts[e.form].size
+	}
 	switch {
 	case e.Reason == ReasonDigit:
 		return fmt.Sprintf("uuids: no hexadecimal digit at index %d", e.Index)
+	case e.Reason == ReasonSeparator && e.opening:
+		return fmt.Sprintf("uuids: no opening brace at index %d", e.Index)
+	case e.Reason == ReasonSeparator && e.closing:
+		return fmt.Sprintf("uuids: no closing brace at index %d", e.Index)
 	case e.Reason == ReasonSeparator:
 		return fmt.Sprintf("uuids: no hyphen at index %d", e.Index)
-	case e.Reason == ReasonLength && e.length > textLength: // An error a caller built has no count.
-		return fmt.Sprintf("uuids: text of %d code points continues past its %dth character, at index %d",
-			e.length, textLength, e.Index)
+	case e.Reason == ReasonLength && e.length > size: // An error a caller built has no count.
+		return fmt.Sprintf("uuids: text of %d code points continues past its %s character, at index %d",
+			e.length, ordinal(size), e.Index)
 	case e.Reason == ReasonLength && e.counted:
-		return fmt.Sprintf("uuids: text of %d code points ends at index %d, before its %dth character",
-			e.length, e.Index, textLength)
-	case e.Reason == ReasonLength && e.Index >= textLength:
-		return fmt.Sprintf("uuids: text continues past its %dth character, at index %d", textLength, e.Index)
+		return fmt.Sprintf("uuids: text of %d code points ends at index %d, before its %s character",
+			e.length, e.Index, ordinal(size))
+	case e.Reason == ReasonLength && e.Index >= size:
+		return fmt.Sprintf("uuids: text continues past its %s character, at index %d", ordinal(size), e.Index)
 	case e.Reason == ReasonLength:
 		// An error a caller built of a whole text: every byte before a short text's end is ASCII,
 		// so its length is its index.
-		return fmt.Sprintf("uuids: text of %d code points ends at index %d, before its %dth character",
-			e.Index, e.Index, textLength)
+		return fmt.Sprintf("uuids: text of %d code points ends at index %d, before its %s character",
+			e.Index, e.Index, ordinal(size))
 	}
 	return fmt.Sprintf("uuids: %s at index %d", e.Reason, e.Index)
 }
@@ -95,4 +110,12 @@ type ConstraintError struct {
 // Error names the option that refuses the UUID.
 func (e *ConstraintError) Error() string {
 	return fmt.Sprintf("uuids: the UUID is refused by %s", e.Constraint)
+}
+
+// ordinal is the length of a form as an ordinal number: 32nd, 36th or 38th.
+func ordinal(n int) string {
+	if n%10 == 2 && n%100 != 12 {
+		return fmt.Sprintf("%dnd", n)
+	}
+	return fmt.Sprintf("%dth", n)
 }

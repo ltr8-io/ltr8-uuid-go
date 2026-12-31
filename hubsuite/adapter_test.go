@@ -20,7 +20,7 @@ import (
 )
 
 // The commit of the hub the figures are of, which scripts/fetch-references.sh fetches.
-const uuidHubPin = "082eaf0a1f6ff9b094e655bbb8e7e2378ce690b1"
+const uuidHubPin = "b053b6bc44cfb864ca74edacff0602cee35a10b2"
 
 func uuidIsInt(v any) bool  { _, ok := v.(int64); return ok }
 func uuidIsText(v any) bool { _, ok := v.(string); return ok }
@@ -58,13 +58,21 @@ func uuidValueShape(v any) bool {
 	return true
 }
 
-var uuidListing = Listing{
-	Options:     map[string]Shape{"variants": uuidList(uuidIsText), "versions": uuidList(uuidIsInt)},
-	Reasons:     map[string]bool{"DIGIT": true, "SEPARATOR": true, "LENGTH": true},
-	Constraints: []string{"variants", "versions"},
-	Value:       uuidValueShape,
-	Writes:      true,
-	WritesValue: true,
+// uuidListing is a format's listing: every place of FormCompact holds a digit, so no case of
+// uuid-compact is refused for SEPARATOR.
+func uuidListing(form uuids.Form) Listing {
+	reasons := map[string]bool{"DIGIT": true, "SEPARATOR": true, "LENGTH": true}
+	if form == uuids.FormCompact {
+		delete(reasons, "SEPARATOR")
+	}
+	return Listing{
+		Options:     map[string]Shape{"variants": uuidList(uuidIsText), "versions": uuidList(uuidIsInt)},
+		Reasons:     reasons,
+		Constraints: []string{"variants", "versions"},
+		Value:       uuidValueShape,
+		Writes:      true,
+		WritesValue: true,
+	}
 }
 
 // ── the values ──────────────────────────────────────────────────────────────────────────────
@@ -128,14 +136,24 @@ func uuidFields(v any, ask *Asker) (any, error) {
 	return out, nil
 }
 
-// uuidSpelling is the text the write of a value would write: its digits in lower case, the four
-// hyphens in place.
-func uuidSpelling(_ *Case, fields any) (string, bool) {
-	id, err := uuidValue(fields)
-	if err != nil {
-		return "", false
+// uuidSpelling is the text the write of a value would write in the form: its digits in lower case,
+// the four hyphens in place, of the host's own text; of FormCompact the 32 digits alone; and of
+// FormBraced that text inside braces.
+func uuidSpelling(form uuids.Form) func(*Case, any) (string, bool) {
+	return func(_ *Case, fields any) (string, bool) {
+		id, err := uuidValue(fields)
+		if err != nil {
+			return "", false
+		}
+		text := id.(uuid.UUID).String()
+		switch form {
+		case uuids.FormCompact:
+			text = strings.ReplaceAll(text, "-", "")
+		case uuids.FormBraced:
+			text = "{" + text + "}"
+		}
+		return text, true
 	}
-	return id.(uuid.UUID).String(), true
 }
 
 // ── the reads ───────────────────────────────────────────────────────────────────────────────
@@ -199,7 +217,17 @@ var uuidWrites = []Write{
 
 // ── the options ─────────────────────────────────────────────────────────────────────────────
 
-func uuidOptions(options map[string]any, callers *Callers) (any, error) {
+// uuidOptions are the options of a case of the format of the form: a case of uuid is asked of the
+// format of no Form, the zero Form, FormHyphenated.
+func uuidOptions(form uuids.Form) func(map[string]any, *Callers) (any, error) {
+	return func(options map[string]any, callers *Callers) (any, error) {
+		o, err := uuidOptionsOf(options, callers)
+		o.Form = form
+		return o, err
+	}
+}
+
+func uuidOptionsOf(options map[string]any, callers *Callers) (uuids.Options, error) {
 	var o uuids.Options
 	if callers != nil {
 		if r, ok := callers.Read.(uuids.ReadRefusal); ok {
@@ -295,7 +323,7 @@ func uuidFoundFault(h map[string]any) string {
 		}
 		text = text[from:to]
 	}
-	digits := strings.ToLower(strings.ReplaceAll(text, "-", ""))
+	digits := strings.ToLower(strings.ReplaceAll(strings.Trim(text, "{}"), "-", ""))
 	n, err := strconv.ParseUint(digits[min(12, len(digits)):min(13, len(digits))], 16, 8)
 	if len(digits) != 32 || err != nil {
 		return "a caller's refusal of a constraint handed a text that is no UUID's"
@@ -365,13 +393,15 @@ func uuidMoreRequired(c *Case) []string {
 // uuidFirstTwo is the first two code points of a case's input, which a refusal holds nothing of.
 func uuidFirstTwo(c *Case) []string { return []string{string(c.Input[:min(2, len(c.Input))])} }
 
-func uuidFormatAdapter() *FormatAdapter {
+// uuidFormatAdapter is the format of the suite of the form, of the standard format of no option but
+// the form.
+func uuidFormatAdapter(form uuids.Form, name string, standard *uuids.Format) *FormatAdapter {
 	return &FormatAdapter{
-		Listing:        uuidListing,
+		Listing:        uuidListing(form),
 		Factory:        uuids.NewFormat,
-		Options:        uuidOptions,
-		StandardName:   "Standard",
-		Standard:       uuids.Standard,
+		Options:        uuidOptions(form),
+		StandardName:   name,
+		Standard:       standard,
 		Reads:          uuidReads,
 		Writes:         uuidWrites,
 		WriteText:      &WriteText{"AppendString", "WritableString"},
@@ -385,11 +415,12 @@ func uuidFormatAdapter() *FormatAdapter {
 		Around:         [2]string{"\U0001F40D\xff", "\xfe\U0001F980"},
 		AroundOctets:   [2][]byte{[]byte("\xc2\xa7\xff"), []byte("\xfe\xe2\x80\xa0")},
 		Continues:      [2]string{"0", "0"},
-		Spelling:       uuidSpelling,
+		Spelling:       uuidSpelling(form),
 		HiddenParts:    uuidFirstTwo,
 		More:           uuidMore,
 		MoreRequired:   uuidMoreRequired,
 		Unasked: map[string]string{
+			"Form":     "an accessor of an option, which the format of the case's format holds; TestTheAccessors",
 			"Variants": "an accessor of an option, which the format the case's options make holds; TestTheAccessors",
 			"Versions": "the same; TestTheAccessors",
 		},
@@ -400,7 +431,11 @@ func portAdapter() *Adapter {
 	return &Adapter{
 		Hub: "ltr8-uuid", Pin: uuidHubPin, Root: "..", Fetched: ".references/hubs/ltr8-uuid",
 		Script: "../scripts/fetch-references.sh", Source: "..",
-		Formats:    map[string]*FormatAdapter{"uuid": uuidFormatAdapter()},
+		Formats: map[string]*FormatAdapter{
+			"uuid":         uuidFormatAdapter(uuids.FormHyphenated, "Standard", uuids.Standard),
+			"uuid-compact": uuidFormatAdapter(uuids.FormCompact, "StandardCompact", uuids.StandardCompact),
+			"uuid-braced":  uuidFormatAdapter(uuids.FormBraced, "StandardBraced", uuids.StandardBraced),
+		},
 		Counts:     uuidCounts,
 		FieldsAsks: []string{"VariantOf", "VersionOf", "TimestampField", "TimeOf"},
 		Refusal:    uuidRefusal,
@@ -409,8 +444,8 @@ func portAdapter() *Adapter {
 				"TestBytesThatLookLikeALoneSurrogate holds the octets UTF-8 would give one",
 		},
 		Sections: map[string]Section{
-			"The format":     {Why: "the rules of the form, asked through every case"},
-			"The value":      {Asks: map[string]int{"FromBytes": 688}},
+			"The formats":    {Why: "the rules of each form, asked through every case of its format"},
+			"The value":      {Asks: map[string]int{"FromBytes": 1514}},
 			"Disputed cases": {Why: "no case is disputed, and the reader reads none"},
 			"The tools":      {Why: "the hub's tools, of which the shared tests run the plants"},
 		},
@@ -418,102 +453,104 @@ func portAdapter() *Adapter {
 }
 
 var uuidCounts = Counts{
-	Run:     1972,
-	Skipped: map[string]int{capLone: 2},
+	Run:     5034,
+	Skipped: map[string]int{capLone: 8},
 	Asked: map[string]int{
-		"Append(into a full slice)":                          3301,
-		"Append(into a full slice) again":                    210,
-		"Append(into room)":                                  3301,
-		"Append(into room) again":                            210,
-		"AppendHalves(into a full slice)":                    3301,
-		"AppendHalves(into a full slice) again":              210,
-		"AppendHalves(into room)":                            3301,
-		"AppendHalves(into room) again":                      210,
-		"AppendString(into a full slice)":                    6333,
-		"AppendString(into room)":                            6333,
-		"FromBytes":                                          688,
+		"Append(into a full slice)":                          7703,
+		"Append(into a full slice) again":                    630,
+		"Append(into room)":                                  7703,
+		"Append(into room) again":                            630,
+		"AppendHalves(into a full slice)":                    7703,
+		"AppendHalves(into a full slice) again":              630,
+		"AppendHalves(into room)":                            7703,
+		"AppendHalves(into room) again":                      630,
+		"AppendString(into a full slice)":                    15571,
+		"AppendString(into room)":                            15571,
+		"FromBytes":                                          1514,
 		"NewFormat":                                          12,
 		"NewFormat with the reader's read refusal alone":     12,
 		"NewFormat with the reader's refusals":               12,
 		"NewFormat with the reader's write refusal alone":    12,
-		"Parse(a string)":                                    6987,
-		"ParseBytes(among octets of no UTF-8)":               6987,
-		"ParseBytes(among what it reads)":                    6987,
-		"ParseBytes(cut at its end)":                         6987,
-		"ParseBytes(whole)":                                  6987,
-		"ParseBytes(with room past it)":                      6987,
-		"ParseRange(among characters past U+FFFF)":           6987,
-		"ParseRange(among no UTF-8)":                         6987,
-		"ParseRange(among what it reads)":                    6987,
-		"ParseString(a string)":                              6987,
-		"ParseStringBytes(among octets of no UTF-8)":         6987,
-		"ParseStringBytes(among what it reads)":              6987,
-		"ParseStringBytes(cut at its end)":                   6987,
-		"ParseStringBytes(whole)":                            6987,
-		"ParseStringBytes(with room past it)":                6987,
-		"ParseStringRange(among characters past U+FFFF)":     6987,
-		"ParseStringRange(among no UTF-8)":                   6987,
-		"ParseStringRange(among what it reads)":              6987,
-		"ParseValue(a string)":                               6987,
-		"ParseValueBytes(among octets of no UTF-8)":          6987,
-		"ParseValueBytes(among what it reads)":               6987,
-		"ParseValueBytes(cut at its end)":                    6987,
-		"ParseValueBytes(whole)":                             6987,
-		"ParseValueBytes(with room past it)":                 6987,
-		"ParseValueRange(among characters past U+FFFF)":      6987,
-		"ParseValueRange(among no UTF-8)":                    6987,
-		"ParseValueRange(among what it reads)":               6987,
-		"TimeOf":                                             77522,
-		"TimestampField":                                     77522,
-		"TryParse(a string)":                                 6987,
-		"TryParseBytes(among octets of no UTF-8)":            6987,
-		"TryParseBytes(among what it reads)":                 6987,
-		"TryParseBytes(cut at its end)":                      6987,
-		"TryParseBytes(whole)":                               6987,
-		"TryParseBytes(with room past it)":                   6987,
-		"TryParseRange(among characters past U+FFFF)":        6987,
-		"TryParseRange(among no UTF-8)":                      6987,
-		"TryParseRange(among what it reads)":                 6987,
-		"TryParseString(a string)":                           6987,
-		"TryParseStringBytes(among octets of no UTF-8)":      6987,
-		"TryParseStringBytes(among what it reads)":           6987,
-		"TryParseStringBytes(cut at its end)":                6987,
-		"TryParseStringBytes(whole)":                         6987,
-		"TryParseStringBytes(with room past it)":             6987,
-		"TryParseStringRange(among characters past U+FFFF)":  6987,
-		"TryParseStringRange(among no UTF-8)":                6987,
-		"TryParseStringRange(among what it reads)":           6987,
-		"TryParseValue(a string)":                            6987,
-		"TryParseValueBytes(among octets of no UTF-8)":       6987,
-		"TryParseValueBytes(among what it reads)":            6987,
-		"TryParseValueBytes(cut at its end)":                 6987,
-		"TryParseValueBytes(whole)":                          6987,
-		"TryParseValueBytes(with room past it)":              6987,
-		"TryParseValueRange(among characters past U+FFFF)":   6987,
-		"TryParseValueRange(among no UTF-8)":                 6987,
-		"TryParseValueRange(among what it reads)":            6987,
-		"Valid(a string)":                                    6987,
-		"ValidBytes(among octets of no UTF-8)":               6987,
-		"ValidBytes(among what it reads)":                    6987,
-		"ValidBytes(cut at its end)":                         6987,
-		"ValidBytes(whole)":                                  6987,
-		"ValidBytes(with room past it)":                      6987,
-		"ValidRange(among characters past U+FFFF)":           6987,
-		"ValidRange(among no UTF-8)":                         6987,
-		"ValidRange(among what it reads)":                    6987,
-		"VariantOf":                                          77522,
-		"VersionOf":                                          77522,
-		"Writable":                                           3301,
-		"Writable again":                                     210,
-		"WritableHalves":                                     3301,
-		"WritableHalves again":                               210,
-		"WritableString":                                     6333,
-		"by NewFormat":                                       122373,
-		"by NewFormat with the reader's read refusal alone":  10485,
-		"by NewFormat with the reader's refusals":            122373,
-		"by NewFormat with the reader's write refusal alone": 111888,
+		"Parse(a string)":                                    17529,
+		"ParseBytes(among octets of no UTF-8)":               17529,
+		"ParseBytes(among what it reads)":                    17529,
+		"ParseBytes(cut at its end)":                         17529,
+		"ParseBytes(whole)":                                  17529,
+		"ParseBytes(with room past it)":                      17529,
+		"ParseRange(among characters past U+FFFF)":           17529,
+		"ParseRange(among no UTF-8)":                         17529,
+		"ParseRange(among what it reads)":                    17529,
+		"ParseString(a string)":                              17529,
+		"ParseStringBytes(among octets of no UTF-8)":         17529,
+		"ParseStringBytes(among what it reads)":              17529,
+		"ParseStringBytes(cut at its end)":                   17529,
+		"ParseStringBytes(whole)":                            17529,
+		"ParseStringBytes(with room past it)":                17529,
+		"ParseStringRange(among characters past U+FFFF)":     17529,
+		"ParseStringRange(among no UTF-8)":                   17529,
+		"ParseStringRange(among what it reads)":              17529,
+		"ParseValue(a string)":                               17529,
+		"ParseValueBytes(among octets of no UTF-8)":          17529,
+		"ParseValueBytes(among what it reads)":               17529,
+		"ParseValueBytes(cut at its end)":                    17529,
+		"ParseValueBytes(whole)":                             17529,
+		"ParseValueBytes(with room past it)":                 17529,
+		"ParseValueRange(among characters past U+FFFF)":      17529,
+		"ParseValueRange(among no UTF-8)":                    17529,
+		"ParseValueRange(among what it reads)":               17529,
+		"TimeOf":                                             169866,
+		"TimestampField":                                     169866,
+		"TryParse(a string)":                                 17529,
+		"TryParseBytes(among octets of no UTF-8)":            17529,
+		"TryParseBytes(among what it reads)":                 17529,
+		"TryParseBytes(cut at its end)":                      17529,
+		"TryParseBytes(whole)":                               17529,
+		"TryParseBytes(with room past it)":                   17529,
+		"TryParseRange(among characters past U+FFFF)":        17529,
+		"TryParseRange(among no UTF-8)":                      17529,
+		"TryParseRange(among what it reads)":                 17529,
+		"TryParseString(a string)":                           17529,
+		"TryParseStringBytes(among octets of no UTF-8)":      17529,
+		"TryParseStringBytes(among what it reads)":           17529,
+		"TryParseStringBytes(cut at its end)":                17529,
+		"TryParseStringBytes(whole)":                         17529,
+		"TryParseStringBytes(with room past it)":             17529,
+		"TryParseStringRange(among characters past U+FFFF)":  17529,
+		"TryParseStringRange(among no UTF-8)":                17529,
+		"TryParseStringRange(among what it reads)":           17529,
+		"TryParseValue(a string)":                            17529,
+		"TryParseValueBytes(among octets of no UTF-8)":       17529,
+		"TryParseValueBytes(among what it reads)":            17529,
+		"TryParseValueBytes(cut at its end)":                 17529,
+		"TryParseValueBytes(whole)":                          17529,
+		"TryParseValueBytes(with room past it)":              17529,
+		"TryParseValueRange(among characters past U+FFFF)":   17529,
+		"TryParseValueRange(among no UTF-8)":                 17529,
+		"TryParseValueRange(among what it reads)":            17529,
+		"Valid(a string)":                                    17529,
+		"ValidBytes(among octets of no UTF-8)":               17529,
+		"ValidBytes(among what it reads)":                    17529,
+		"ValidBytes(cut at its end)":                         17529,
+		"ValidBytes(whole)":                                  17529,
+		"ValidBytes(with room past it)":                      17529,
+		"ValidRange(among characters past U+FFFF)":           17529,
+		"ValidRange(among no UTF-8)":                         17529,
+		"ValidRange(among what it reads)":                    17529,
+		"VariantOf":                                          169866,
+		"VersionOf":                                          169866,
+		"Writable":                                           7703,
+		"Writable again":                                     630,
+		"WritableHalves":                                     7703,
+		"WritableHalves again":                               630,
+		"WritableString":                                     15571,
+		"by NewFormat":                                       307194,
+		"by NewFormat with the reader's read refusal alone":  25584,
+		"by NewFormat with the reader's refusals":            307194,
+		"by NewFormat with the reader's write refusal alone": 281610,
 		"by Standard":                                        113127,
-		"read again":                                         70,
-		"read back":                                          688,
+		"by StandardBraced":                                  87030,
+		"by StandardCompact":                                 79299,
+		"read again":                                         210,
+		"read back":                                          1514,
 	},
 }
